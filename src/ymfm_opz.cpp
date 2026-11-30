@@ -426,11 +426,12 @@ void opz_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 	cache.detune = detune_adjustment(op_detune(opoffs), keycode);
 
 	// multiple value, as an x.4 value (0 means 0.5)
-	// the "fine" control provides the fractional bits
+	// the "fine" control adds fine/16 to it; this is an addition, not
+	// an OR, since the 0.5 for a multiple of 0 overlaps bit 3 of fine
 	cache.multiple = op_multiple(opoffs) << 4;
 	if (cache.multiple == 0)
 		cache.multiple = 0x08;
-	cache.multiple |= op_fine(opoffs);
+	cache.multiple += op_fine(opoffs);
 
 	// phase step, or PHASE_STEP_DYNAMIC if PM is active; this depends on
 	// block_freq, detune, and multiple, so compute it after we've done those;
@@ -483,7 +484,7 @@ uint32_t opz_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, opd
 		uint32_t freq = op_fix_frequency(opoffs) << 4;
 		if (freq == 0)
 			freq = 8;
-		freq |= op_fine(opoffs);
+		freq += op_fine(opoffs);
 		freq <<= op_fix_range(opoffs);
 
 		// there is not enough resolution in the plain phase step to track the
