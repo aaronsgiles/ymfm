@@ -425,14 +425,6 @@ void opz_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 	// detune adjustment
 	cache.detune = detune_adjustment(op_detune(opoffs), keycode);
 
-	// multiple value, as an x.4 value (0 means 0.5)
-	// the "fine" control adds fine/16 to it; this is an addition, not
-	// an OR, since the 0.5 for a multiple of 0 overlaps bit 3 of fine
-	cache.multiple = op_multiple(opoffs) << 4;
-	if (cache.multiple == 0)
-		cache.multiple = 0x08;
-	cache.multiple += op_fine(opoffs);
-
 	// phase step, or PHASE_STEP_DYNAMIC if PM is active; this depends on
 	// block_freq, detune, and multiple, so compute it after we've done those;
 	// note that fix frequency mode is also treated as dynamic
@@ -542,8 +534,12 @@ uint32_t opz_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, opd
 		// apply detune based on the keycode
 		phase_step += cache.detune;
 
-		// apply frequency multiplier (which is cached as an x.4 value)
-		return (phase_step * cache.multiple) >> 4;
+		// apply the multiple (0 means 0.5) and add fine/16 of the frequency;
+		// the two terms are truncated separately, as in nukeykt's YM2414-LLE,
+		// which differs from a single x.4 multiply by 1 for a multiple of 0
+		uint32_t multiple = op_multiple(opoffs);
+		uint32_t result = (multiple != 0) ? phase_step * multiple : phase_step >> 1;
+		return result + ((phase_step * op_fine(opoffs)) >> 4);
 	}
 }
 
