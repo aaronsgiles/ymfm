@@ -1506,6 +1506,11 @@ void fm_engine_base<RegisterType>::engine_timer_expired(uint32_t tnum)
 {
 	assert(tnum == 0 || tnum == 1);
 
+	// keep the index in range when assert() is compiled out; GCC otherwise
+	// warns about the m_timer_running[] write below where csm() is a constant 0
+	if (tnum > 1)
+		return;
+
 	// update status
 	if (tnum == 0 && m_regs.enable_timer_a())
 		set_reset_status(STATUS_TIMERA, 0);
