@@ -660,6 +660,12 @@ void opll_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdat
 		cache.eg_rate[EG_SUSTAIN] = effective_rate(op_release_rate(opoffs) * 4, ksrval);
 		cache.eg_rate[EG_RELEASE] = ch_sustain(choffs) ? RS : RR;
 	}
+
+	// the modulator does not release on key off: its envelope holds until the
+	// next key on; in rhythm mode, HH and TOM sit in the modulator slots of
+	// channels 7 and 8 and release normally
+	if (bitfield(opoffs, 0) == 0 && !(rhythm_enable() && choffs >= 7))
+		cache.eg_rate[EG_RELEASE] = 0;
 }
 
 
