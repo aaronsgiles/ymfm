@@ -375,7 +375,7 @@ fm_operator<RegisterType>::fm_operator(fm_engine_base<RegisterType> &owner, uint
 	m_choffs(0),
 	m_opoffs(opoffs),
 	m_phase(0),
-	m_env_attenuation(0x3ff),
+	m_env_attenuation(EG_MAX),
 	m_env_state(EG_RELEASE),
 	m_ssg_inverted(false),
 	m_key_state(0),
@@ -395,7 +395,7 @@ void fm_operator<RegisterType>::reset()
 {
 	// reset our data
 	m_phase = 0;
-	m_env_attenuation = 0x3ff;
+	m_env_attenuation = EG_MAX;
 	m_env_state = EG_RELEASE;
 	m_ssg_inverted = 0;
 	m_key_state = 0;
@@ -548,8 +548,9 @@ void fm_operator<RegisterType>::start_attack(bool is_restart)
 	if (!is_restart)
 		m_phase = 0;
 
-	// if the attack rate >= 62 then immediately go to max attenuation
-	if (m_cache.eg_rate[EG_ATTACK] >= 62)
+	// if the attack rate >= 62 (60 for a 7-bit envelope) then immediately go to
+	// max attenuation
+	if (m_cache.eg_rate[EG_ATTACK] >= EG_ATTACK_INSTANT)
 		m_env_attenuation = 0;
 }
 
@@ -597,7 +598,7 @@ void fm_operator<RegisterType>::clock_keystate(uint32_t keystate)
 		{
 			// OPLL has a DP ("depress"?) state to bring the volume
 			// down before starting the attack
-			if (RegisterType::EG_HAS_DEPRESS && m_env_attenuation < 0x200)
+			if (RegisterType::EG_HAS_DEPRESS && m_env_attenuation < EG_DEPRESS_END)
 				m_env_state = EG_DEPRESS;
 			else
 				start_attack();
@@ -674,6 +675,11 @@ void fm_operator<RegisterType>::clock_ssg_eg_state()
 template<class RegisterType>
 void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
 {
+	// a falling 7-bit envelope that has reached the cutoff level drops to the
+	// maximum (silence) on the next clock; DP goes on to the attack instead
+	if (RegisterType::EG_7BIT && m_env_state != EG_ATTACK && m_env_state != EG_DEPRESS && m_env_attenuation >= EG_DEPRESS_END)
+		m_env_attenuation = EG_MAX;
+
 	// handle attack->decay transitions
 	if (m_env_state == EG_ATTACK && m_env_attenuation == 0)
 		m_env_state = EG_DECAY;
@@ -682,12 +688,32 @@ void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
 	// after the attack->decay transition above in the event that the sustain level
 	// is set to 0 (in which case we will skip right to sustain without doing any
 	// decay); as an example where this can be heard, check the cymbals sound
-	// in channel 0 of shinobi's test mode sound #5
-	if (m_env_state == EG_DECAY && m_env_attenuation >= m_cache.eg_sustain)
+	// in channel 0 of shinobi's test mode sound #5; a 7-bit envelope leaves
+	// decay only within the sustain level's band of 8 steps, so a level that
+	// is already past it keeps decaying
+	if (m_env_state == EG_DECAY && (RegisterType::EG_7BIT ?
+			(uint32_t(m_env_attenuation) >> 5) == (m_cache.eg_sustain >> 5) :
+			m_env_attenuation >= m_cache.eg_sustain))
 		m_env_state = EG_SUSTAIN;
 
 	// fetch the appropriate 6-bit rate value from the cache
 	uint32_t rate = m_cache.eg_rate[m_env_state];
+
+	// a 7-bit envelope moves by 4 (0.375dB) a quarter as often, so that the
+	// speed in dB stays the same, except in the attack, which works on the
+	// 7-bit level below; a quarter of the clocks are those with 2 more zero
+	// bits in the fractional part, except from rate 48 up, where every clock
+	// counts and the increments of a rate 8 lower are a quarter as large
+	uint32_t step = 1;
+	uint32_t fraction_bits = 11;
+	if (RegisterType::EG_7BIT && m_env_state != EG_ATTACK)
+	{
+		step = 4;
+		if (rate >= 48)
+			rate -= 8;
+		else
+			fraction_bits = 13;
+	}
 
 	// compute the rate shift value; this is the shift needed to
 	// apply to the env_counter such that it becomes a 5.11 fixed
@@ -696,22 +722,31 @@ void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
 	env_counter <<= rate_shift;
 
 	// see if the fractional part is 0; if not, it's not time to clock
-	if (bitfield(env_counter, 0, 11) != 0)
+	if (bitfield(env_counter, 0, fraction_bits) != 0)
 		return;
 
 	// determine the increment based on the non-fractional part of env_counter
-	uint32_t relevant_bits = bitfield(env_counter, (rate_shift <= 11) ? 11 : rate_shift, 3);
-	uint32_t increment = attenuation_increment(rate, relevant_bits);
+	uint32_t relevant_bits = bitfield(env_counter, (rate_shift <= fraction_bits) ? fraction_bits : rate_shift, 3);
+	uint32_t increment = step * attenuation_increment(rate, relevant_bits);
 
 	// attack is the only one that increases
 	if (m_env_state == EG_ATTACK)
 	{
-		// glitch means that attack rates of 62/63 don't increment if
-		// changed after the initial key on (where they are handled
-		// specially); nukeykt confirms this happens on OPM, OPN, OPL/OPLL
-		// at least so assuming it is true for everyone
-		if (rate < 62)
-			m_env_attenuation += (~m_env_attenuation * increment) >> 4;
+		// glitch means that attack rates of 62/63 (60-63 for a 7-bit
+		// envelope) don't increment if changed after the initial key on
+		// (where they are handled specially); nukeykt confirms this happens
+		// on OPM, OPN, OPL/OPLL at least so assuming it is true for everyone
+		if (rate < EG_ATTACK_INSTANT)
+		{
+			if (RegisterType::EG_7BIT)
+			{
+				uint32_t level = m_env_attenuation >> 2;
+				level = (level + ((~level * increment) >> 4)) & 0x7f;
+				m_env_attenuation = uint16_t(level << 2);
+			}
+			else
+				m_env_attenuation += (~m_env_attenuation * increment) >> 4;
+		}
 	}
 
 	// all other cases are similar
@@ -726,11 +761,11 @@ void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
 			m_env_attenuation += 4 * increment;
 
 		// clamp the final attenuation
-		if (m_env_attenuation >= 0x400)
-			m_env_attenuation = 0x3ff;
+		if (m_env_attenuation > EG_MAX)
+			m_env_attenuation = EG_MAX;
 
 		// transition from depress to attack
-		if (RegisterType::EG_HAS_DEPRESS && m_env_state == EG_DEPRESS && m_env_attenuation >= 0x200)
+		if (RegisterType::EG_HAS_DEPRESS && m_env_state == EG_DEPRESS && m_env_attenuation >= EG_DEPRESS_END)
 			start_attack();
 
 		// transition from release to reverb, should switch at -18dB
@@ -781,7 +816,7 @@ uint32_t fm_operator<RegisterType>::envelope_attenuation(uint32_t am_offset) con
 	result += m_cache.total_level;
 
 	// clamp to max, apply shift, and return
-	return std::min<uint32_t>(result, 0x3ff);
+	return std::min<uint32_t>(result, EG_MAX);
 }
 
 
