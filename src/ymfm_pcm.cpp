@@ -612,10 +612,14 @@ void pcm_engine::save_restore(ymfm_saved_state &state)
 {
 	// save our data
 	state.save_restore(m_env_counter);
+	m_regs.save_restore(state);
 
 	// save channel state
 	for (int chnum = 0; chnum < CHANNELS; chnum++)
 		m_channel[chnum]->save_restore(state);
+
+	// invalidate any caches
+	m_modified_channels = ALL_CHANNELS;
 }
 
 
