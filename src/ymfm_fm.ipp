@@ -706,6 +706,7 @@ void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
 	// counts and the increments of a rate 8 lower are a quarter as large
 	uint32_t step = 1;
 	uint32_t fraction_bits = 11;
+	uint32_t burst = 1;
 	if (RegisterType::EG_7BIT && m_env_state != EG_ATTACK)
 	{
 		step = 4;
@@ -715,14 +716,23 @@ void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
 			fraction_bits = 13;
 	}
 
+	// below rate 48, a 7-bit attack comes in bursts of 4 clocks in a row,
+	// a quarter as often; it climbs in about a quarter as many visible steps
+	else if (RegisterType::EG_7BIT && rate < 48)
+	{
+		fraction_bits = 13;
+		burst = 4;
+	}
+
 	// compute the rate shift value; this is the shift needed to
 	// apply to the env_counter such that it becomes a 5.11 fixed
 	// point number
 	uint32_t rate_shift = rate >> 2;
 	env_counter <<= rate_shift;
 
-	// see if the fractional part is 0; if not, it's not time to clock
-	if (bitfield(env_counter, 0, fraction_bits) != 0)
+	// see if the fractional part is 0 (or one of the first clocks after 0 in
+	// a burst); if not, it's not time to clock
+	if (bitfield(env_counter, 0, fraction_bits) >= (burst << rate_shift))
 		return;
 
 	// determine the increment based on the non-fractional part of env_counter
