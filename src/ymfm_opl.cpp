@@ -941,7 +941,7 @@ uint8_t y8950::read_data()
 			result = m_fm.intf().ymfm_external_read(ACCESS_IO, 1);
 			break;
 
-		case 0x09:  // ADPCM data
+		case 0x0f:  // ADPCM data
 		case 0x1a:
 			result = m_adpcm_b.read(m_address - 0x07);
 			break;
