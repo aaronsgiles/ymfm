@@ -236,56 +236,14 @@ bool opz_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint3
 	else if (index < 0x100)
 		m_regdata[index] = data;
 
-	// preset writes restore some values from a preset memory; not sure
-	// how this really works but the TX81Z will overwrite the sustain level/
-	// release rate register and the envelope shift/reverb rate register to
-	// dampen sound, then write the preset number to register 8 to restore them
+	// handle writes to the key on index; as on the YM2151, bits 6-3 key the
+	// operators of the channel in bits 2-0 on and off (YM2414-LLE, and a real
+	// YM2414); bit 6 of $20-$27 enables the envelope interrupt of the channel
+	// instead
 	if (index == 0x08)
 	{
-		int chan = bitfield(data, 0, 3);
-		if (TEMPORARY_DEBUG_PRINTS)
-			printf("Loading preset %d\n", chan);
-		m_regdata[0xe0 + chan + 0] = m_regdata[0x140 + chan + 0];
-		m_regdata[0xe0 + chan + 8] = m_regdata[0x140 + chan + 8];
-		m_regdata[0xe0 + chan + 16] = m_regdata[0x140 + chan + 16];
-		m_regdata[0xe0 + chan + 24] = m_regdata[0x140 + chan + 24];
-		m_regdata[0x120 + chan + 0] = m_regdata[0x160 + chan + 0];
-		m_regdata[0x120 + chan + 8] = m_regdata[0x160 + chan + 8];
-		m_regdata[0x120 + chan + 16] = m_regdata[0x160 + chan + 16];
-		m_regdata[0x120 + chan + 24] = m_regdata[0x160 + chan + 24];
-	}
-
-	// store the presets under some unknown condition; the pattern of writes
-	// when setting a new preset is:
-	//
-	//   08 (0-7), 80-9F, A0-BF, C0-DF, C0-DF (alt), 20-27, 40-5F, 40-5F (alt),
-	//   C0-DF (alt -- again?), 38-3F, 1B, 18, E0-FF
-	//
-	// So it writes 0-7 to 08 to either reset all presets or to indicate
-	// that we're going to be loading them. Immediately after all the writes
-	// above, the very next write will be temporary values to blow away the
-	// values loaded into E0-FF, so somehow it also knows that anything after
-	// that point is not part of the preset.
-	//
-	// For now, try using the 40-5F (alt) writes as flags that presets are
-	// being loaded until the E0-FF writes happen.
-	bool is_setting_preset = (bitfield(m_regdata[0x100 + (index & 0x1f)], 7) != 0);
-	if (is_setting_preset)
-	{
-		if ((index & 0xe0) == 0xe0)
-		{
-			m_regdata[0x140 + (index & 0x1f)] = data;
-			m_regdata[0x100 + (index & 0x1f)] &= 0x7f;
-		}
-		else if ((index & 0xe0) == 0xc0 && bitfield(data, 5) != 0)
-			m_regdata[0x160 + (index & 0x1f)] = data;
-	}
-
-	// handle writes to the key on index
-	if ((index & 0xf8) == 0x20 && bitfield(index, 0, 3) == bitfield(m_regdata[0x08], 0, 3))
-	{
-		channel = bitfield(index, 0, 3);
-		opmask = ch_key_on(channel) ? 0xf : 0;
+		channel = bitfield(data, 0, 3);
+		opmask = bitfield(data, 3, 4);
 
 		// according to the TX81Z manual, the sync option causes the LFOs
 		// to reset at each note on

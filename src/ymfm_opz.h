@@ -49,7 +49,8 @@ namespace ymfm
 // OPZ register map:
 //
 //      System-wide registers:
-//           08 -----xxx Load preset (not sure how it gets saved)
+//           08 -xxxx--- Key on/off operator mask
+//              -----xxx Channel select
 //           0F x------- Noise enable
 //              ---xxxxx Noise frequency
 //           10 xxxxxxxx Timer A value (upper 8 bits)
@@ -77,7 +78,7 @@ namespace ymfm
 //     Per-channel registers (channel in address bits 0-2)
 //        00-07 xxxxxxxx Channel volume
 //        20-27 x------- Pan right
-//              -x------ Key on (0)/off(1)
+//              -x------ Envelope interrupt enable
 //              --xxx--- Feedback level for operator 1 (0-7)
 //              -----xxx Operator connection algorithm (0-7)
 //        28-2F -xxxxxxx Key code
