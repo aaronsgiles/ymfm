@@ -902,6 +902,7 @@ void y8950::save_restore(ymfm_saved_state &state)
 	state.save_restore(m_address);
 	state.save_restore(m_io_ddr);
 	m_fm.save_restore(state);
+	m_adpcm_b.save_restore(state);
 }
 
 
