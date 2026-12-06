@@ -156,10 +156,6 @@ void opz_registers::reset()
 {
 	std::fill_n(&m_regdata[0], REGISTERS, 0);
 	std::fill_n(&m_phase_substep[0], OPERATORS, 0);
-
-	// enable output on both channels by default
-	m_regdata[0x30] = m_regdata[0x31] = m_regdata[0x32] = m_regdata[0x33] = 0x01;
-	m_regdata[0x34] = m_regdata[0x35] = m_regdata[0x36] = m_regdata[0x37] = 0x01;
 }
 
 
@@ -233,6 +229,11 @@ bool opz_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint3
 		m_regdata[0x100 + (index & 0x1f)] = data;
 	else if ((index & 0xe0) == 0xc0 && bitfield(data, 5) != 0)
 		m_regdata[0x120 + (index & 0x1f)] = data;
+
+	// bits 1-0 of $30-$37 are only taken while bit 0 of $15 is set
+	// (YM2414-LLE); the TX81Z sets it at power on
+	else if ((index & 0xf8) == 0x30 && bitfield(m_regdata[0x15], 0) == 0)
+		m_regdata[index] = uint8_t((data & 0xfc) | (m_regdata[index] & 0x03));
 	else if (index < 0x100)
 		m_regdata[index] = data;
 
