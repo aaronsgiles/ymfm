@@ -522,10 +522,13 @@ uint32_t opz_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, opd
 
 		// apply the multiple (0 means 0.5) and add fine/16 of the frequency;
 		// the two terms are truncated separately, as in nukeykt's YM2414-LLE,
-		// which differs from a single x.4 multiply by 1 for a multiple of 0
+		// which differs from a single x.4 multiply by 1 for a multiple of 0;
+		// the chip keeps only 20 bits of fine * frequency before the shift, so
+		// at the top of the range a large fine wraps and plays low (measured
+		// on a real YM2414)
 		uint32_t multiple = op_multiple(opoffs);
 		uint32_t result = (multiple != 0) ? phase_step * multiple : phase_step >> 1;
-		return result + ((phase_step * op_fine(opoffs)) >> 4);
+		return result + (((phase_step * op_fine(opoffs)) & 0xfffff) >> 4);
 	}
 }
 
