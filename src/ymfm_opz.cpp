@@ -239,7 +239,9 @@ bool opz_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint3
 	// handle writes to the key on index; as on the YM2151, bits 6-3 key the
 	// operators of the channel in bits 2-0 on and off (YM2414-LLE, and a real
 	// YM2414); bit 6 of $20-$27 enables the envelope interrupt of the channel
-	// instead (see ym2414::check_eg_interrupt)
+	// instead (see ym2414::check_eg_interrupt). The TX81Z firmware keys a
+	// channel off here with bits 6-3 clear, enables its interrupt, and keys it
+	// on with bits 6-3 set from its interrupt handler
 	if (index == 0x08)
 	{
 		channel = bitfield(data, 0, 3);
@@ -778,9 +780,9 @@ void ym2414::check_eg_interrupt()
 		if ((op->debug_eg_attenuation() >> op->debug_cache().eg_shift) < 0x280)
 			return false;
 
-		// bits 4-2 hold the channel and bit 6 marks operator 2; this layout
-		// is inferred, as YM2414-LLE never fills the latch it reads the field
-		// from, and it is unchecked on a real chip
+		// bits 4-2 hold the channel, where the interrupt handler of the TX81Z
+		// firmware reads it; bit 6 marking operator 2 is inferred, as
+		// YM2414-LLE never fills the latch it loads the field from
 		uint8_t field = uint8_t((chnum << 2) | ((opindex == 1) ? 0x40 : 0));
 		m_fm.set_reset_status(opz_registers::STATUS_EG_INTERRUPT | field, opz_registers::STATUS_EG_CHANNEL & ~field);
 		return true;
