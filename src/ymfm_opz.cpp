@@ -156,10 +156,38 @@ void opz_registers::reset()
 {
 	std::fill_n(&m_regdata[0], REGISTERS, 0);
 	std::fill_n(&m_phase_substep[0], OPERATORS, 0);
+}
 
-	// enable output on both channels by default
-	m_regdata[0x30] = m_regdata[0x31] = m_regdata[0x32] = m_regdata[0x33] = 0x01;
-	m_regdata[0x34] = m_regdata[0x35] = m_regdata[0x36] = m_regdata[0x37] = 0x01;
+
+//-------------------------------------------------
+//  ch_key_code - return the key code of the
+//  channel; while bit 2 of $0A is clear, bits 1-0
+//  of $30-$37 move it up 1 (01), down 2 (10) or
+//  down 1 (11) semitones, skipping the unused note
+//  codes and stopping at the ends of the range, as
+//  the key code adder of nukeykt's YM2414-LLE does
+//-------------------------------------------------
+
+uint32_t opz_registers::ch_key_code(uint32_t choffs) const
+{
+	uint32_t kc = byte(0x28, 0, 7, choffs);
+	uint32_t km0 = byte(0x30, 0, 1, choffs);
+	uint32_t km1 = byte(0x30, 1, 1, choffs);
+	if (byte(0x0a, 2, 1) != 0 || (km0 | km1) == 0)
+		return kc;
+
+	// 7-bit addend: +1 for 01, -3 for 10, -2 for 11 (-1 on odd note codes);
+	// then 1 more when bit 1 of the note code is set, to step over the gaps
+	// in the note codes
+	uint32_t add = ((km0 & km1) << 1) | ((km0 ^ km1) | (km0 & bitfield(kc, 0)));
+	if (km1 != 0)
+		add |= 0x7c;
+	uint32_t sum = kc + add + bitfield(kc, 1);
+
+	// the carry out of bit 6 tells an overflow from a borrow
+	if (km1 != 0)
+		return bitfield(sum, 7) ? (sum & 0x7f) : 0;
+	return bitfield(sum, 7) ? 0x7f : sum;
 }
 
 
@@ -233,6 +261,11 @@ bool opz_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint3
 		m_regdata[0x100 + (index & 0x1f)] = data;
 	else if ((index & 0xe0) == 0xc0 && bitfield(data, 5) != 0)
 		m_regdata[0x120 + (index & 0x1f)] = data;
+
+	// bits 1-0 of $30-$37 are only taken while bit 0 of $15 is set
+	// (YM2414-LLE); the TX81Z sets it at power on
+	else if ((index & 0xf8) == 0x30 && bitfield(m_regdata[0x15], 0) == 0)
+		m_regdata[index] = uint8_t((data & 0xfc) | (m_regdata[index] & 0x03));
 	else if (index < 0x100)
 		m_regdata[index] = data;
 
