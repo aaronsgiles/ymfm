@@ -114,12 +114,14 @@ public:
 	//       bool EG_HAS_DEPRESS: True if the chip has a DP ("depress"?) envelope stage (OPLL)
 	//        bool EG_HAS_REVERB: True if the chip has a faux reverb envelope stage (OPQ/OPZ)
 	//           bool EG_HAS_SSG: True if the chip has SSG envelope support (OPN)
+	//              bool EG_7BIT: True if the envelope has 7 bits of 0.375dB and is cut off near 48dB (OPLL)
 	//      bool MODULATOR_DELAY: True if the modulator is delayed by 1 sample (OPL pre-OPL3)
 	//
 	static constexpr bool DYNAMIC_OPS = false;
 	static constexpr bool EG_HAS_DEPRESS = false;
 	static constexpr bool EG_HAS_REVERB = false;
 	static constexpr bool EG_HAS_SSG = false;
+	static constexpr bool EG_7BIT = false;
 	static constexpr bool MODULATOR_DELAY = false;
 
 	// system-wide register defaults
@@ -164,8 +166,20 @@ template<class RegisterType> class fm_engine_base;
 template<class RegisterType>
 class fm_operator
 {
-	// "quiet" value, used to optimize when we can skip doing work
-	static constexpr uint32_t EG_QUIET = 0x380;
+	// a 7-bit envelope (EG_7BIT) is kept in the top 7 bits of the usual 10-bit
+	// attenuation, so it moves in steps of 4 and its maximum is 0x1fc (47.6dB)
+	static constexpr uint32_t EG_MAX = RegisterType::EG_7BIT ? 0x1fc : 0x3ff;
+
+	// "quiet" value, used to optimize when we can skip doing work; a 7-bit
+	// envelope is silent only at its maximum
+	static constexpr uint32_t EG_QUIET = RegisterType::EG_7BIT ? EG_MAX - 1 : 0x380;
+
+	// where DP ends and the attack starts; a falling 7-bit envelope is also cut
+	// off to EG_MAX from here (7-bit level 124, 46.5dB)
+	static constexpr uint32_t EG_DEPRESS_END = RegisterType::EG_7BIT ? 0x1f0 : 0x200;
+
+	// attack rates from this value up reach 0 at once on key on
+	static constexpr uint32_t EG_ATTACK_INSTANT = RegisterType::EG_7BIT ? 60 : 62;
 
 public:
 	// constructor
