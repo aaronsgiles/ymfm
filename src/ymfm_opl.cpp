@@ -645,20 +645,21 @@ void opll_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdat
 	constexpr uint8_t RR = 7 * 4;
 	constexpr uint8_t RS = 5 * 4;
 
-	// determine KSR adjustment for envelope rates
+	// determine KSR adjustment for envelope rates; it applies to the fixed
+	// DP, RR and RS rates as well
 	uint32_t ksrval = keycode >> (2 * (op_ksr(opoffs) ^ 1));
-	cache.eg_rate[EG_DEPRESS] = DP;
+	cache.eg_rate[EG_DEPRESS] = effective_rate(DP, ksrval);
 	cache.eg_rate[EG_ATTACK] = effective_rate(op_attack_rate(opoffs) * 4, ksrval);
 	cache.eg_rate[EG_DECAY] = effective_rate(op_decay_rate(opoffs) * 4, ksrval);
 	if (op_eg_sustain(opoffs))
 	{
 		cache.eg_rate[EG_SUSTAIN] = 0;
-		cache.eg_rate[EG_RELEASE] = ch_sustain(choffs) ? RS : effective_rate(op_release_rate(opoffs) * 4, ksrval);
+		cache.eg_rate[EG_RELEASE] = effective_rate(ch_sustain(choffs) ? RS : op_release_rate(opoffs) * 4, ksrval);
 	}
 	else
 	{
 		cache.eg_rate[EG_SUSTAIN] = effective_rate(op_release_rate(opoffs) * 4, ksrval);
-		cache.eg_rate[EG_RELEASE] = ch_sustain(choffs) ? RS : RR;
+		cache.eg_rate[EG_RELEASE] = effective_rate(ch_sustain(choffs) ? RS : RR, ksrval);
 	}
 }
 
