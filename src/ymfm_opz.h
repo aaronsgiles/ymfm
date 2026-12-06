@@ -275,7 +275,7 @@ protected:
 	uint8_t m_noise_lfo;                  // latched LFO noise value
 	uint8_t m_lfo_am[2];                  // current LFO AM value
 	uint8_t m_regdata[REGISTERS];         // register data
-	uint16_t m_phase_substep[OPERATORS];  // phase substep for fixed frequency
+	uint16_t m_phase_substep[OPERATORS];  // no longer used; kept so saved states keep their layout
 	int16_t m_lfo_waveform[4][LFO_WAVEFORM_LENGTH]; // LFO waveforms; AM in low 8, PM in upper 8
 	uint16_t m_waveform[WAVEFORMS][WAVEFORM_LENGTH]; // waveforms
 };
