@@ -239,7 +239,7 @@ bool opz_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint3
 	// handle writes to the key on index; as on the YM2151, bits 6-3 key the
 	// operators of the channel in bits 2-0 on and off (YM2414-LLE, and a real
 	// YM2414); bit 6 of $20-$27 enables the envelope interrupt of the channel
-	// instead
+	// instead (see ym2414::check_eg_interrupt)
 	if (index == 0x08)
 	{
 		channel = bitfield(data, 0, 3);
@@ -595,6 +595,9 @@ void ym2414::reset()
 {
 	// reset the engines
 	m_fm.reset();
+
+	// the envelope interrupt drives the IRQ line along with the timers
+	m_fm.set_irq_mask(fm_engine::STATUS_TIMERA | fm_engine::STATUS_TIMERB | opz_registers::STATUS_EG_INTERRUPT);
 }
 
 
@@ -720,6 +723,11 @@ void ym2414::write_data(uint8_t data)
 		// writes to register 0x1B send the upper 2 bits to the output lines
 		m_fm.intf().ymfm_external_write(ACCESS_IO, 0, data >> 6);
 	}
+	else if (m_address == 0x14 && bitfield(data, 6))
+	{
+		// the channel field of the status keeps its value (YM2414-LLE)
+		m_fm.set_reset_status(0, opz_registers::STATUS_EG_INTERRUPT);
+	}
 
 	// mark busy for a bit
 	m_fm.intf().ymfm_set_busy_end(32 * m_fm.clock_prescale());
@@ -747,6 +755,52 @@ void ym2414::write(uint32_t offset, uint8_t data)
 
 
 //-------------------------------------------------
+//  check_eg_interrupt - signal the envelope
+//  interrupt when a watched envelope reaches the
+//  threshold
+//-------------------------------------------------
+
+void ym2414::check_eg_interrupt()
+{
+	// the flag and the channel field hold until bit 6 of $14 clears the flag;
+	// while the enable stays set, the flag comes back on the next sample
+	if (m_fm.status() & opz_registers::STATUS_EG_INTERRUPT)
+		return;
+
+	// the engine exposes the envelope only through its debug accessors
+	auto signal = [this](uint32_t chnum, uint32_t opindex)
+	{
+		if (m_fm.regs().ch_eg_interrupt_enable(opz_registers::channel_offset(chnum)) == 0)
+			return false;
+		auto *op = m_fm.debug_channel(chnum)->debug_operator(opindex);
+
+		// 2560 of 4095 in the 12-bit level of the chip, after the EG shift
+		if ((op->debug_eg_attenuation() >> op->debug_cache().eg_shift) < 0x280)
+			return false;
+
+		// bits 4-2 hold the channel and bit 6 marks operator 2; this layout
+		// is inferred, as YM2414-LLE never fills the latch it reads the field
+		// from, and it is unchecked on a real chip
+		uint8_t field = uint8_t((chnum << 2) | ((opindex == 1) ? 0x40 : 0));
+		m_fm.set_reset_status(opz_registers::STATUS_EG_INTERRUPT | field, opz_registers::STATUS_EG_CHANNEL & ~field);
+		return true;
+	};
+
+	// each channel watches operator 3 (address bits 4-3), the one keyed by
+	// bit 6 of $08; with bits 1-0 of $15 both set, channels 6 and 7 watch
+	// operator 2 instead, keyed by bit 4; the first match in slot order
+	// fills the channel field, and operators 2 come before operators 3
+	// (YM2414-LLE)
+	bool alt = (m_fm.regs().eg_interrupt_select() == 3);
+	if (alt && (signal(6, 1) || signal(7, 1)))
+		return;
+	for (uint32_t chnum = 0; chnum < (alt ? 6u : 8u); chnum++)
+		if (signal(chnum, 3))
+			return;
+}
+
+
+//-------------------------------------------------
 //  generate - generate one sample of sound
 //-------------------------------------------------
 
@@ -756,6 +810,7 @@ void ym2414::generate(output_data *output, uint32_t numsamples)
 	{
 		// clock the system
 		m_fm.clock(fm_engine::ALL_CHANNELS);
+		check_eg_interrupt();
 
 		// update the FM content; YM2414 is full 14-bit with no intermediate clipping
 		m_fm.output(output->clear(), 0, 32767, fm_engine::ALL_CHANNELS);
