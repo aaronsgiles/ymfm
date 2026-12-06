@@ -548,8 +548,14 @@ void fm_operator<RegisterType>::start_attack(bool is_restart)
 	if (!is_restart)
 		m_phase = 0;
 
+	// OPZ starts every attack from 0x280, and only an attack rate of 63 skips
+	// the attack, as in nukeykt's YM2414-LLE (the drop at a re-key during the
+	// release was measured on a real YM2414)
+	if (RegisterType::EG_HAS_KEYON_RESET)
+		m_env_attenuation = (m_cache.eg_rate[EG_ATTACK] >= 63) ? 0 : 0x280;
+
 	// if the attack rate >= 62 then immediately go to max attenuation
-	if (m_cache.eg_rate[EG_ATTACK] >= 62)
+	else if (m_cache.eg_rate[EG_ATTACK] >= 62)
 		m_env_attenuation = 0;
 }
 
@@ -709,8 +715,9 @@ void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
 		// glitch means that attack rates of 62/63 don't increment if
 		// changed after the initial key on (where they are handled
 		// specially); nukeykt confirms this happens on OPM, OPN, OPL/OPLL
-		// at least so assuming it is true for everyone
-		if (rate < 62)
+		// at least so assuming it is true for everyone; OPZ attacks at 62
+		// as well, only 63 being the maximum (YM2414-LLE)
+		if (rate < (RegisterType::EG_HAS_KEYON_RESET ? 63u : 62u))
 			m_env_attenuation += (~m_env_attenuation * increment) >> 4;
 	}
 
