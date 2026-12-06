@@ -529,6 +529,11 @@ public:
 	uint32_t ssg_effective_clock(uint32_t input_clock) const { uint32_t scale = m_fm.clock_prescale() * 2 / 3; return input_clock / scale; }
 	void invalidate_caches() { m_fm.invalidate_caches(); }
 
+	// the ROM/RAM bit of the ADPCM-B memory (bit 0 of $101); the accesses go
+	// out as ACCESS_ADPCM_B either way, so a host that keeps a ROM apart from
+	// the RAM checks this from ymfm_external_read() and ymfm_external_write()
+	uint32_t adpcm_b_rom_ram() const { return m_adpcm_b.regs().rom_ram(); }
+
 	// read access
 	uint8_t read_status();
 	uint8_t read_data();
