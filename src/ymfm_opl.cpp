@@ -1022,7 +1022,10 @@ void y8950::write_data(uint8_t data)
 			break;
 
 		case 0x08:  // split FM/ADPCM-B
-			m_adpcm_b.write(m_address - 0x07, (data & 0x0f) | 0x80);
+			// bit 1 picks 64Kbit instead of 256Kbit DRAM; the Y8950 has no 8-bit
+			// DRAM access, so it is kept from the 8-bit DRAM bit of the ADPCM-B
+			// engine (Y8950 Application Manual 3-1-7, 3-1-8)
+			m_adpcm_b.write(m_address - 0x07, (data & 0x0d) | 0x80);
 			m_fm.write(m_address, data & 0xc0);
 			break;
 
