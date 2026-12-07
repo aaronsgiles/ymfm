@@ -581,9 +581,14 @@ public:
 	void generate(output_data *output, uint32_t numsamples = 1);
 
 protected:
+	// pass the ADPCM-B start and stop addresses on to the engine
+	void write_adpcm_b_addresses();
+
 	// internal state
 	uint8_t m_address;               // address register
 	uint8_t m_io_ddr;                // data direction register for I/O
+	uint8_t m_adpcm_memory;          // bits 1-0 of $08: 64K, ROM
+	uint8_t m_adpcm_addresses[4];    // $09-$0C: start and stop addresses as written
 	fm_engine m_fm;                  // core FM engine
 	adpcm_b_engine m_adpcm_b;        // ADPCM-B engine
 };

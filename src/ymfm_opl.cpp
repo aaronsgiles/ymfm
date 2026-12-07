@@ -875,6 +875,8 @@ void ym3526::generate(output_data *output, uint32_t numsamples)
 y8950::y8950(ymfm_interface &intf) :
 	m_address(0),
 	m_io_ddr(0),
+	m_adpcm_memory(0),
+	m_adpcm_addresses{ 0, 0, 0, 0 },
 	m_fm(intf),
 	m_adpcm_b(intf)
 {
@@ -890,6 +892,8 @@ void y8950::reset()
 	// reset the engines
 	m_fm.reset();
 	m_adpcm_b.reset();
+	m_adpcm_memory = 0;
+	std::fill_n(&m_adpcm_addresses[0], 4, 0);
 }
 
 
@@ -901,6 +905,8 @@ void y8950::save_restore(ymfm_saved_state &state)
 {
 	state.save_restore(m_address);
 	state.save_restore(m_io_ddr);
+	state.save_restore(m_adpcm_memory);
+	state.save_restore(m_adpcm_addresses);
 	m_fm.save_restore(state);
 }
 
@@ -1027,13 +1033,19 @@ void y8950::write_data(uint8_t data)
 			// engine (Y8950 Application Manual 3-1-7, 3-1-8)
 			m_adpcm_b.write(m_address - 0x07, (data & 0x0d) | 0x80);
 			m_fm.write(m_address, data & 0xc0);
+			m_adpcm_memory = data & 0x03;
+			write_adpcm_b_addresses();
 			break;
 
-		case 0x07:  // ADPCM-B registers
-		case 0x09:
+		case 0x09:  // ADPCM-B start and stop addresses
 		case 0x0a:
 		case 0x0b:
 		case 0x0c:
+			m_adpcm_addresses[m_address - 0x09] = data;
+			write_adpcm_b_addresses();
+			break;
+
+		case 0x07:  // ADPCM-B registers
 		case 0x0d:
 		case 0x0e:
 		case 0x0f:
@@ -1077,6 +1089,31 @@ void y8950::write(uint32_t offset, uint8_t data)
 		case 1: // data port
 			write_data(data);
 			break;
+	}
+}
+
+
+//-------------------------------------------------
+//  write_adpcm_b_addresses - pass the start and
+//  stop addresses on to the ADPCM-B engine
+//-------------------------------------------------
+
+void y8950::write_adpcm_b_addresses()
+{
+	for (uint32_t index = 0; index < 2; index++)
+	{
+		uint32_t address = m_adpcm_addresses[2 * index] | (m_adpcm_addresses[2 * index + 1] << 8);
+
+		// with 64Kbit DRAM (bit 1 of $08 set, bit 0 clear), RAS A8 and CAS A8
+		// (bits 3 and 12 of the address, to be written as 0) are not used:
+		// on a real Y8950 CAS steps each time RAS A0-A7 wraps, so the DRAM sees
+		// one address after another; the engine counts in those addresses,
+		// with the two bits taken out. The step from CAS A7 to the bank bits
+		// is taken to work the same way (not measured)
+		if (m_adpcm_memory == 0x02)
+			address = bitfield(address, 0, 3) | (bitfield(address, 4, 8) << 3) | (bitfield(address, 13, 3) << 11);
+		m_adpcm_b.write(0x02 + 2 * index, uint8_t(address));
+		m_adpcm_b.write(0x03 + 2 * index, uint8_t(address >> 8));
 	}
 }
 
