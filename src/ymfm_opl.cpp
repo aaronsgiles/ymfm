@@ -720,6 +720,102 @@ std::string opll_registers::log_keyon(uint32_t choffs, uint32_t opoffs)
 }
 
 
+//-------------------------------------------------
+//  clock_envelope - clock the envelope state
+//  according to the given count; the OPLL has a
+//  7-bit envelope of 0.375dB steps, cut off near
+//  48dB (as in Nuked-OPLL)
+//-------------------------------------------------
+
+template<>
+void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
+{
+	// the attenuation holds the 7-bit level in its top 7 bits; work on the
+	// level, and write it back
+	constexpr uint32_t LEVEL_MAX = EG_MAX >> 2;
+	constexpr uint32_t LEVEL_CUTOFF = EG_DEPRESS_END >> 2;
+	uint32_t level = m_env_attenuation >> 2;
+
+	// a falling envelope that has reached the cutoff level (124, 46.5dB)
+	// drops to the maximum (silence) on the next clock; DP goes on to the
+	// attack instead
+	if (m_env_state != EG_ATTACK && m_env_state != EG_DEPRESS && level >= LEVEL_CUTOFF)
+	{
+		level = LEVEL_MAX;
+		m_env_attenuation = uint16_t(level << 2);
+	}
+
+	// handle attack->decay transitions
+	if (m_env_state == EG_ATTACK && level == 0)
+		m_env_state = EG_DECAY;
+
+	// handle decay->sustain transitions; decay ends only within the sustain
+	// level's band of 8 steps, so a level that is already past it keeps
+	// decaying
+	if (m_env_state == EG_DECAY && (level >> 3) == (m_cache.eg_sustain >> 5))
+		m_env_state = EG_SUSTAIN;
+
+	// fetch the appropriate 6-bit rate value from the cache
+	uint32_t rate = m_cache.eg_rate[m_env_state];
+
+	// a level step is 4 of the 10-bit steps, so outside the attack the level
+	// moves a quarter as often, to keep the speed in dB: below rate 48 on
+	// the clocks with 2 more zero bits in the fractional part, from rate 48
+	// up on every clock but with the increments of a rate 8 lower; below
+	// rate 48 the attack comes in bursts of 4 clocks in a row, a quarter as
+	// often
+	uint32_t fraction_bits = 11;
+	uint32_t burst = 1;
+	if (m_env_state != EG_ATTACK && rate >= 48)
+		rate -= 8;
+	else if (rate < 48)
+	{
+		fraction_bits = 13;
+		if (m_env_state == EG_ATTACK)
+			burst = 4;
+	}
+
+	// compute the rate shift value; this is the shift needed to
+	// apply to the env_counter such that it becomes a 5.11 fixed
+	// point number
+	uint32_t rate_shift = rate >> 2;
+	env_counter <<= rate_shift;
+
+	// see if the fractional part is 0, or one of the first clocks after 0
+	// in a burst; if not, it's not time to clock
+	if (bitfield(env_counter, 0, fraction_bits) >= (burst << rate_shift))
+		return;
+
+	// determine the increment based on the non-fractional part of env_counter
+	uint32_t relevant_bits = bitfield(env_counter, (rate_shift <= fraction_bits) ? fraction_bits : rate_shift, 3);
+	uint32_t increment = attenuation_increment(rate, relevant_bits);
+
+	// attack is the only one that increases; attack rates of 60-63 don't
+	// increment if changed after the initial key on (where they are handled
+	// specially); the level drops by (level + 1) * increment / 16, rounded
+	// up, which with the increments below rate 60 (at most 8) never takes
+	// it below 0
+	if (m_env_state == EG_ATTACK)
+	{
+		if (rate < EG_ATTACK_INSTANT)
+		{
+			uint32_t drop = ((level + 1) * increment + 15) >> 4;
+			level = (drop < level) ? level - drop : 0;
+			m_env_attenuation = uint16_t(level << 2);
+		}
+		return;
+	}
+
+	// all other cases apply the increment, up to the maximum
+	level = std::min<uint32_t>(level + increment, LEVEL_MAX);
+	m_env_attenuation = uint16_t(level << 2);
+
+	// transition from depress to attack
+	if (m_env_state == EG_DEPRESS && level >= LEVEL_CUTOFF)
+		start_attack();
+}
+
+
 
 //*********************************************************
 //  YM3526
