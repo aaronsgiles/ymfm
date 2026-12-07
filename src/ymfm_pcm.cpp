@@ -619,7 +619,8 @@ void pcm_engine::save_restore(ymfm_saved_state &state)
 		m_channel[chnum]->save_restore(state);
 
 	// invalidate any caches
-	m_modified_channels = ALL_CHANNELS;
+	if (!state.saving())
+		m_modified_channels = ALL_CHANNELS;
 }
 
 
