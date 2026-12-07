@@ -174,13 +174,6 @@ class fm_operator
 	// envelope is silent only at its maximum
 	static constexpr uint32_t EG_QUIET = RegisterType::EG_7BIT ? EG_MAX - 1 : 0x380;
 
-	// where DP ends and the attack starts; a falling 7-bit envelope is also cut
-	// off to EG_MAX from here (7-bit level 124, 46.5dB)
-	static constexpr uint32_t EG_DEPRESS_END = RegisterType::EG_7BIT ? 0x1f0 : 0x200;
-
-	// attack rates from this value up reach 0 at once on key on
-	static constexpr uint32_t EG_ATTACK_INSTANT = RegisterType::EG_7BIT ? 60 : 62;
-
 public:
 	// constructor
 	fm_operator(fm_engine_base<RegisterType> &owner, uint32_t opoffs);

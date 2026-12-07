@@ -622,8 +622,9 @@ void opll_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdat
 	if (ksl != 0)
 		cache.total_level += opl_key_scale_atten(bitfield(block_freq, 9, 3), bitfield(block_freq, 5, 4)) << ksl;
 
-	// 4-bit sustain level in 3dB steps; unlike OPL, 15 is 45dB, not 93dB
-	cache.eg_sustain = op_sustain_level(opoffs) << 5;
+	// 4-bit sustain level in 3dB steps; unlike OPL, 15 is 45dB, not 93dB;
+	// left unshifted, as only the OPLL's own clock_envelope() reads it
+	cache.eg_sustain = op_sustain_level(opoffs);
 
 	// The envelope diagram in the YM2413 datasheet gives values for these
 	// in ms from 0->48dB. The attack/decay tables give values in ms from
@@ -721,6 +722,28 @@ std::string opll_registers::log_keyon(uint32_t choffs, uint32_t opoffs)
 
 
 //-------------------------------------------------
+//  start_attack - start the attack phase; on the
+//  OPLL, attack rates from 60 up reach 0 at once
+//-------------------------------------------------
+
+template<>
+void fm_operator<opll_registers>::start_attack(bool is_restart)
+{
+	// don't change anything if already in attack state
+	if (m_env_state == EG_ATTACK)
+		return;
+	m_env_state = EG_ATTACK;
+
+	// reset the phase when we start an attack due to a key on
+	if (!is_restart)
+		m_phase = 0;
+
+	if (m_cache.eg_rate[EG_ATTACK] >= 60)
+		m_env_attenuation = 0;
+}
+
+
+//-------------------------------------------------
 //  clock_envelope - clock the envelope state
 //  according to the given count; the OPLL has a
 //  7-bit envelope of 0.375dB steps, cut off near
@@ -733,8 +756,17 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 	// the attenuation holds the 7-bit level in its top 7 bits; work on the
 	// level, and write it back
 	constexpr uint32_t LEVEL_MAX = EG_MAX >> 2;
-	constexpr uint32_t LEVEL_CUTOFF = EG_DEPRESS_END >> 2;
+	constexpr uint32_t LEVEL_CUTOFF = 124;
 	uint32_t level = m_env_attenuation >> 2;
+
+	// the shared clock_keystate() sends every key on to DP, as its 0x200 is
+	// above any 7-bit level; a key on that finds the level at the cutoff
+	// starts the attack at once instead
+	if (m_env_state == EG_DEPRESS && level >= LEVEL_CUTOFF)
+	{
+		start_attack();
+		level = m_env_attenuation >> 2;
+	}
 
 	// a falling envelope that has reached the cutoff level (124, 46.5dB)
 	// drops to the maximum (silence) on the next clock; DP goes on to the
@@ -752,7 +784,7 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 	// handle decay->sustain transitions; decay ends only within the sustain
 	// level's band of 8 steps, so a level that is already past it keeps
 	// decaying
-	if (m_env_state == EG_DECAY && (level >> 3) == (m_cache.eg_sustain >> 5))
+	if (m_env_state == EG_DECAY && (level >> 3) == m_cache.eg_sustain)
 		m_env_state = EG_SUSTAIN;
 
 	// fetch the appropriate 6-bit rate value from the cache
@@ -762,18 +794,23 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 	// moves a quarter as often, to keep the speed in dB: below rate 48 on
 	// the clocks with 2 more zero bits in the fractional part, from rate 48
 	// up on every clock but with the increments of a rate 8 lower; below
-	// rate 48 the attack comes in bursts of 4 clocks in a row, a quarter as
-	// often
+	// rate 48 the attack keeps its speed but comes in bursts of 4 clocks in
+	// a row, a quarter as often, as the chip's attack climbs in a few coarse
+	// steps
 	uint32_t fraction_bits = 11;
 	uint32_t burst = 1;
-	if (m_env_state != EG_ATTACK && rate >= 48)
-		rate -= 8;
-	else if (rate < 48)
+	if (m_env_state == EG_ATTACK)
 	{
-		fraction_bits = 13;
-		if (m_env_state == EG_ATTACK)
+		if (rate < 12*4)
+		{
+			fraction_bits = 13;
 			burst = 4;
+		}
 	}
+	else if (rate >= 12*4)
+		rate -= 2*4;
+	else
+		fraction_bits = 13;
 
 	// compute the rate shift value; this is the shift needed to
 	// apply to the env_counter such that it becomes a 5.11 fixed
@@ -797,7 +834,7 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 	// it below 0
 	if (m_env_state == EG_ATTACK)
 	{
-		if (rate < EG_ATTACK_INSTANT)
+		if (rate < 60)
 		{
 			uint32_t drop = ((level + 1) * increment + 15) >> 4;
 			level = (drop < level) ? level - drop : 0;

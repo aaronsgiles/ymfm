@@ -490,7 +490,8 @@ private:
 	uint16_t m_waveform[WAVEFORMS][WAVEFORM_LENGTH]; // waveforms
 };
 
-// the OPLL's 7-bit envelope is clocked by its own code (ymfm_opl.cpp)
+// the OPLL's 7-bit envelope is started and clocked by its own code (ymfm_opl.cpp)
+template<> void fm_operator<opll_registers>::start_attack(bool is_restart);
 template<> void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter);
 
 

@@ -548,9 +548,8 @@ void fm_operator<RegisterType>::start_attack(bool is_restart)
 	if (!is_restart)
 		m_phase = 0;
 
-	// if the attack rate >= 62 (60 for a 7-bit envelope) then immediately go to
-	// max attenuation
-	if (m_cache.eg_rate[EG_ATTACK] >= EG_ATTACK_INSTANT)
+	// if the attack rate >= 62 then immediately go to max attenuation
+	if (m_cache.eg_rate[EG_ATTACK] >= 62)
 		m_env_attenuation = 0;
 }
 
@@ -598,7 +597,7 @@ void fm_operator<RegisterType>::clock_keystate(uint32_t keystate)
 		{
 			// OPLL has a DP ("depress"?) state to bring the volume
 			// down before starting the attack
-			if (RegisterType::EG_HAS_DEPRESS && m_env_attenuation < EG_DEPRESS_END)
+			if (RegisterType::EG_HAS_DEPRESS && m_env_attenuation < 0x200)
 				m_env_state = EG_DEPRESS;
 			else
 				start_attack();
