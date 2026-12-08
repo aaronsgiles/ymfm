@@ -722,8 +722,9 @@ std::string opll_registers::log_keyon(uint32_t choffs, uint32_t opoffs)
 
 
 //-------------------------------------------------
-//  start_attack - start the attack phase; on the
-//  OPLL, attack rates from 60 up reach 0 at once
+//  start_attack - start the attack phase; called
+//  when a keyon happens; on the OPLL, attack rates
+//  from 60 up reach 0 at once
 //-------------------------------------------------
 
 template<>
@@ -738,6 +739,7 @@ void fm_operator<opll_registers>::start_attack(bool is_restart)
 	if (!is_restart)
 		m_phase = 0;
 
+	// if the attack rate >= 60 then immediately go to max attenuation
 	if (m_cache.eg_rate[EG_ATTACK] >= 60)
 		m_env_attenuation = 0;
 }
@@ -754,10 +756,11 @@ template<>
 void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 {
 	// the attenuation holds the 7-bit level in its top 7 bits; work on the
-	// level, and write it back
-	constexpr uint32_t LEVEL_MAX = EG_MAX >> 2;
-	constexpr uint32_t LEVEL_CUTOFF = 124;
-	uint32_t level = m_env_attenuation >> 2;
+	// level, and write it back; the level is 16 bits wide like the
+	// attenuation, as the attack step below relies on the same 16-bit wrap
+	// as the generic code
+	constexpr uint16_t LEVEL_CUTOFF = 124;
+	uint16_t level = m_env_attenuation >> 2;
 
 	// the shared clock_keystate() sends every key on to DP, as its 0x200 is
 	// above any 7-bit level; a key on that finds the level at the cutoff
@@ -773,7 +776,7 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 	// attack instead
 	if (m_env_state != EG_ATTACK && m_env_state != EG_DEPRESS && level >= LEVEL_CUTOFF)
 	{
-		level = LEVEL_MAX;
+		level = 0x7f;
 		m_env_attenuation = uint16_t(level << 2);
 	}
 
@@ -781,10 +784,14 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 	if (m_env_state == EG_ATTACK && level == 0)
 		m_env_state = EG_DECAY;
 
-	// handle decay->sustain transitions; decay ends only within the sustain
-	// level's band of 8 steps, so a level that is already past it keeps
-	// decaying
-	if (m_env_state == EG_DECAY && (level >> 3) == m_cache.eg_sustain)
+	// handle decay->sustain transitions; it is important to do this immediately
+	// after the attack->decay transition above in the event that the sustain level
+	// is set to 0 (in which case we will skip right to sustain without doing any
+	// decay); as an example where this can be heard, check the cymbals sound
+	// in channel 0 of shinobi's test mode sound #5; on the OPLL, decay ends
+	// only within the sustain level's band of 8 steps, so a level that is
+	// already past it keeps decaying
+	if (m_env_state == EG_DECAY && uint32_t(level >> 3) == m_cache.eg_sustain)
 		m_env_state = EG_SUSTAIN;
 
 	// fetch the appropriate 6-bit rate value from the cache
@@ -797,20 +804,20 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 	// rate 48 the attack keeps its speed but comes in bursts of 4 clocks in
 	// a row, a quarter as often, as the chip's attack climbs in a few coarse
 	// steps
-	uint32_t fraction_bits = 11;
-	uint32_t burst = 1;
-	if (m_env_state == EG_ATTACK)
+	uint32_t fraction_bits;
+	uint32_t burst;
+	if (rate < 12*4)
 	{
-		if (rate < 12*4)
-		{
-			fraction_bits = 13;
-			burst = 4;
-		}
-	}
-	else if (rate >= 12*4)
-		rate -= 2*4;
-	else
 		fraction_bits = 13;
+		burst = (m_env_state == EG_ATTACK) ? 4 : 1;
+	}
+	else
+	{
+		fraction_bits = 11;
+		burst = 1;
+		if (m_env_state != EG_ATTACK)
+			rate -= 2*4;
+	}
 
 	// compute the rate shift value; this is the shift needed to
 	// apply to the env_counter such that it becomes a 5.11 fixed
@@ -827,24 +834,31 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 	uint32_t relevant_bits = bitfield(env_counter, (rate_shift <= fraction_bits) ? fraction_bits : rate_shift, 3);
 	uint32_t increment = attenuation_increment(rate, relevant_bits);
 
-	// attack is the only one that increases; attack rates of 60-63 don't
-	// increment if changed after the initial key on (where they are handled
-	// specially); the level drops by (level + 1) * increment / 16, rounded
-	// up, which with the increments below rate 60 (at most 8) never takes
-	// it below 0
+	// attack is the only one that increases
 	if (m_env_state == EG_ATTACK)
 	{
+		// glitch means that attack rates of 62/63 don't increment if
+		// changed after the initial key on (where they are handled
+		// specially); nukeykt confirms this happens on OPM, OPN, OPL/OPLL
+		// at least so assuming it is true for everyone; on the OPLL this
+		// starts at 60, as in Nuked-OPLL
 		if (rate < 60)
-		{
-			uint32_t drop = ((level + 1) * increment + 15) >> 4;
-			level = (drop < level) ? level - drop : 0;
-			m_env_attenuation = uint16_t(level << 2);
-		}
-		return;
+			level += (~level * increment) >> 4;
 	}
 
-	// all other cases apply the increment, up to the maximum
-	level = std::min<uint32_t>(level + increment, LEVEL_MAX);
+	// all other cases are similar
+	else
+	{
+		// apply the increment
+		level += increment;
+
+		// clamp the final level
+		if (level >= 0x80)
+			level = 0x7f;
+	}
+
+	// write the level back before the transition below, which can set the
+	// attenuation to 0
 	m_env_attenuation = uint16_t(level << 2);
 
 	// transition from depress to attack
