@@ -739,7 +739,8 @@ void fm_operator<opll_registers>::start_attack(bool is_restart)
 	if (!is_restart)
 		m_phase = 0;
 
-	// if the attack rate >= 60 then immediately go to max attenuation
+	// (OPLL-specific) if the attack rate >= 60 then immediately go to max
+	// attenuation
 	if (m_cache.eg_rate[EG_ATTACK] >= 60)
 		m_env_attenuation = 0;
 }
@@ -755,25 +756,28 @@ void fm_operator<opll_registers>::start_attack(bool is_restart)
 template<>
 void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 {
-	// the attenuation holds the 7-bit level in its top 7 bits; work on the
-	// level, and write it back; the level is 16 bits wide like the
-	// attenuation, as the attack step below relies on the same 16-bit wrap
-	// as the generic code
+	// (OPLL-specific) the attenuation holds the 7-bit level in its top 7
+	// bits; work on the level, and write it back; the level is 16 bits wide
+	// like the attenuation, as the attack step below relies on the same
+	// 16-bit wrap as the generic code
 	constexpr uint16_t LEVEL_CUTOFF = 124;
 	uint16_t level = m_env_attenuation >> 2;
 
-	// the shared clock_keystate() sends every key on to DP, as its 0x200 is
-	// above any 7-bit level; a key on that finds the level at the cutoff
-	// starts the attack at once instead
+	// (OPLL-specific) a key on that finds the level at the cutoff starts the
+	// attack at once instead of going through DP; the generic clock_keystate()
+	// makes this choice by comparing the attenuation with 0x200, which is
+	// above any 7-bit level, so every key on arrives here in DP; the
+	// transition at the bottom is the other way into the attack, from a DP
+	// that falls to the cutoff, so both are needed
 	if (m_env_state == EG_DEPRESS && level >= LEVEL_CUTOFF)
 	{
 		start_attack();
 		level = m_env_attenuation >> 2;
 	}
 
-	// a falling envelope that has reached the cutoff level (124, 46.5dB)
-	// drops to the maximum (silence) on the next clock; DP goes on to the
-	// attack instead
+	// (OPLL-specific) a falling envelope that has reached the cutoff level
+	// (124, 46.5dB) drops to the maximum (silence) on the next clock; DP goes
+	// on to the attack instead
 	if (m_env_state != EG_ATTACK && m_env_state != EG_DEPRESS && level >= LEVEL_CUTOFF)
 	{
 		level = 0x7f;
@@ -788,7 +792,7 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 	// after the attack->decay transition above in the event that the sustain level
 	// is set to 0 (in which case we will skip right to sustain without doing any
 	// decay); as an example where this can be heard, check the cymbals sound
-	// in channel 0 of shinobi's test mode sound #5; on the OPLL, decay ends
+	// in channel 0 of shinobi's test mode sound #5; (OPLL-specific) decay ends
 	// only within the sustain level's band of 8 steps, so a level that is
 	// already past it keeps decaying
 	if (m_env_state == EG_DECAY && uint32_t(level >> 3) == m_cache.eg_sustain)
@@ -797,13 +801,13 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 	// fetch the appropriate 6-bit rate value from the cache
 	uint32_t rate = m_cache.eg_rate[m_env_state];
 
-	// a level step is 4 of the 10-bit steps, so outside the attack the level
-	// moves a quarter as often, to keep the speed in dB: below rate 48 on
-	// the clocks with 2 more zero bits in the fractional part, from rate 48
-	// up on every clock but with the increments of a rate 8 lower; below
-	// rate 48 the attack keeps its speed but comes in bursts of 4 clocks in
-	// a row, a quarter as often, as the chip's attack climbs in a few coarse
-	// steps
+	// (OPLL-specific) a level step is 4 of the 10-bit steps, so outside the
+	// attack the level moves a quarter as often, to keep the speed in dB:
+	// below rate 48 on the clocks with 2 more zero bits in the fractional
+	// part, from rate 48 up on every clock but with the increments of a rate
+	// 8 lower; below rate 48 the attack keeps its speed but comes in bursts
+	// of 4 clocks in a row, a quarter as often, as the chip's attack climbs
+	// in a few coarse steps
 	uint32_t fraction_bits;
 	uint32_t burst;
 	if (rate < 12*4)
@@ -825,12 +829,13 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 	uint32_t rate_shift = rate >> 2;
 	env_counter <<= rate_shift;
 
-	// see if the fractional part is 0, or one of the first clocks after 0
-	// in a burst; if not, it's not time to clock
+	// (OPLL-specific) see if the fractional part is 0, or one of the first
+	// clocks after 0 in a burst; if not, it's not time to clock
 	if (bitfield(env_counter, 0, fraction_bits) >= (burst << rate_shift))
 		return;
 
-	// determine the increment based on the non-fractional part of env_counter
+	// determine the increment based on the non-fractional part of env_counter;
+	// (OPLL-specific) the fractional part is fraction_bits wide, not 11
 	uint32_t relevant_bits = bitfield(env_counter, (rate_shift <= fraction_bits) ? fraction_bits : rate_shift, 3);
 	uint32_t increment = attenuation_increment(rate, relevant_bits);
 
@@ -840,8 +845,8 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 		// glitch means that attack rates of 62/63 don't increment if
 		// changed after the initial key on (where they are handled
 		// specially); nukeykt confirms this happens on OPM, OPN, OPL/OPLL
-		// at least so assuming it is true for everyone; on the OPLL this
-		// starts at 60, as in Nuked-OPLL
+		// at least so assuming it is true for everyone; (OPLL-specific)
+		// this starts at 60, as in Nuked-OPLL
 		if (rate < 60)
 			level += (~level * increment) >> 4;
 	}
@@ -849,19 +854,20 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 	// all other cases are similar
 	else
 	{
-		// apply the increment
+		// (OPLL-specific) there is no SSG-EG, so just apply the increment
 		level += increment;
 
-		// clamp the final level
+		// (OPLL-specific) clamp the final 7-bit level
 		if (level >= 0x80)
 			level = 0x7f;
 	}
 
-	// write the level back before the transition below, which can set the
-	// attenuation to 0
+	// (OPLL-specific) write the level back before the transition below,
+	// which can set the attenuation to 0
 	m_env_attenuation = uint16_t(level << 2);
 
-	// transition from depress to attack
+	// transition from depress to attack; (OPLL-specific) at the cutoff level,
+	// where the generic code uses 0x200
 	if (m_env_state == EG_DEPRESS && level >= LEVEL_CUTOFF)
 		start_attack();
 }
