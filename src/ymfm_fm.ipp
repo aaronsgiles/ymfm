@@ -375,7 +375,7 @@ fm_operator<RegisterType>::fm_operator(fm_engine_base<RegisterType> &owner, uint
 	m_choffs(0),
 	m_opoffs(opoffs),
 	m_phase(0),
-	m_env_attenuation(0x3ff),
+	m_env_attenuation(EG_MAX),
 	m_env_state(EG_RELEASE),
 	m_ssg_inverted(false),
 	m_key_state(0),
@@ -395,7 +395,7 @@ void fm_operator<RegisterType>::reset()
 {
 	// reset our data
 	m_phase = 0;
-	m_env_attenuation = 0x3ff;
+	m_env_attenuation = EG_MAX;
 	m_env_state = EG_RELEASE;
 	m_ssg_inverted = 0;
 	m_key_state = 0;
@@ -781,7 +781,7 @@ uint32_t fm_operator<RegisterType>::envelope_attenuation(uint32_t am_offset) con
 	result += m_cache.total_level;
 
 	// clamp to max, apply shift, and return
-	return std::min<uint32_t>(result, 0x3ff);
+	return std::min<uint32_t>(result, EG_MAX);
 }
 
 
