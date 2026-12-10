@@ -114,14 +114,14 @@ public:
 	//       bool EG_HAS_DEPRESS: True if the chip has a DP ("depress"?) envelope stage (OPLL)
 	//        bool EG_HAS_REVERB: True if the chip has a faux reverb envelope stage (OPQ/OPZ)
 	//           bool EG_HAS_SSG: True if the chip has SSG envelope support (OPN)
-	//              bool EG_7BIT: True if the envelope has 7 bits of 0.375dB and is cut off near 48dB (OPLL)
+	//     bool EG_LOW_PRECISION: True if the envelope has 7 bits of 0.375dB and is cut off near 48dB (OPLL)
 	//      bool MODULATOR_DELAY: True if the modulator is delayed by 1 sample (OPL pre-OPL3)
 	//
 	static constexpr bool DYNAMIC_OPS = false;
 	static constexpr bool EG_HAS_DEPRESS = false;
 	static constexpr bool EG_HAS_REVERB = false;
 	static constexpr bool EG_HAS_SSG = false;
-	static constexpr bool EG_7BIT = false;
+	static constexpr bool EG_LOW_PRECISION = false;
 	static constexpr bool MODULATOR_DELAY = false;
 
 	// system-wide register defaults
@@ -166,13 +166,20 @@ template<class RegisterType> class fm_engine_base;
 template<class RegisterType>
 class fm_operator
 {
-	// a 7-bit envelope (EG_7BIT) is kept in the top 7 bits of the usual 10-bit
-	// attenuation, so it moves in steps of 4 and its maximum is 0x1fc (47.6dB)
-	static constexpr uint32_t EG_MAX = RegisterType::EG_7BIT ? 0x1fc : 0x3ff;
+	// the low precision envelope generator EG_LOW_PRECISION is 7 bits vs. 10 bits as found
+	// in all other Yamaha chips; to save 3 bits, the chip drops the two least significant
+	// bits, and also limits the max attenuation to 47.6dB by eliminating the most
+	// significant bit as well. We continue to store the level as if it were 10 bits, so
+	// just simply shifted up 2 bits.
 
-	// "quiet" value, used to optimize when we can skip doing work; a 7-bit
-	// envelope is silent only at its maximum
-	static constexpr uint32_t EG_QUIET = RegisterType::EG_7BIT ? EG_MAX - 1 : 0x380;
+	// maximum value is 0x7f << 2 (47.6dB), versus 03ff (96dB)
+	static constexpr uint32_t EG_MAX = RegisterType::EG_LOW_PRECISION ? (0x7f << 2) : 0x3ff;
+
+	// "quiet" value, used to optimize when we can skip doing work
+	static constexpr uint32_t EG_QUIET = RegisterType::EG_LOW_PRECISION ? EG_MAX - 1 : 0x380;
+
+	// attack rate at which attenuation immediately goes to 0
+	static constexpr uint32_t EG_ATTACK_FULL = RegisterType::EG_LOW_PRECISION ? 60 : 62;
 
 public:
 	// constructor

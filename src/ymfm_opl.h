@@ -340,7 +340,7 @@ public:
 	static constexpr uint32_t EG_CLOCK_DIVIDER = 1;
 	static constexpr uint32_t CSM_TRIGGER_MASK = 0;
 	static constexpr bool EG_HAS_DEPRESS = true;
-	static constexpr bool EG_7BIT = true;
+	static constexpr bool EG_LOW_PRECISION = true;
 	static constexpr bool MODULATOR_DELAY = true;
 	static constexpr uint8_t STATUS_TIMERA = 0;
 	static constexpr uint8_t STATUS_TIMERB = 0;
@@ -491,7 +491,6 @@ private:
 };
 
 // the OPLL's 7-bit envelope is started and clocked by its own code (ymfm_opl.cpp)
-template<> void fm_operator<opll_registers>::start_attack(bool is_restart);
 template<> void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter);
 
 

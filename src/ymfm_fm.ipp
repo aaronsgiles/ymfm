@@ -455,6 +455,10 @@ void fm_operator<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
 	if (bitfield(env_counter, 0, 2) == 0)
 		clock_envelope(env_counter >> 2);
 
+	// transition from depress to attack after the envelope is updated
+	if (RegisterType::EG_HAS_DEPRESS && m_env_state == EG_DEPRESS && m_env_attenuation >= 0x1f0)
+		start_attack();
+
 	// clock the phase
 	clock_phase(lfo_raw_pm);
 }
@@ -548,8 +552,8 @@ void fm_operator<RegisterType>::start_attack(bool is_restart)
 	if (!is_restart)
 		m_phase = 0;
 
-	// if the attack rate >= 62 then immediately go to max attenuation
-	if (m_cache.eg_rate[EG_ATTACK] >= 62)
+	// if the attack rate >= EG_ATTACK_FULL then immediately go to max attenuation
+	if (m_cache.eg_rate[EG_ATTACK] >= EG_ATTACK_FULL)
 		m_env_attenuation = 0;
 }
 
@@ -597,7 +601,7 @@ void fm_operator<RegisterType>::clock_keystate(uint32_t keystate)
 		{
 			// OPLL has a DP ("depress"?) state to bring the volume
 			// down before starting the attack
-			if (RegisterType::EG_HAS_DEPRESS && m_env_attenuation < 0x200)
+			if (RegisterType::EG_HAS_DEPRESS && m_env_attenuation < 0x1f0)
 				m_env_state = EG_DEPRESS;
 			else
 				start_attack();
@@ -706,11 +710,11 @@ void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
 	// attack is the only one that increases
 	if (m_env_state == EG_ATTACK)
 	{
-		// glitch means that attack rates of 62/63 don't increment if
-		// changed after the initial key on (where they are handled
+		// glitch means that attack rates of EG_ATTACK_FULL or above don't
+		// increment if changed after the initial key on (where they are handled
 		// specially); nukeykt confirms this happens on OPM, OPN, OPL/OPLL
 		// at least so assuming it is true for everyone
-		if (rate < 62)
+		if (rate < EG_ATTACK_FULL)
 			m_env_attenuation += (~m_env_attenuation * increment) >> 4;
 	}
 
@@ -728,10 +732,6 @@ void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
 		// clamp the final attenuation
 		if (m_env_attenuation >= 0x400)
 			m_env_attenuation = 0x3ff;
-
-		// transition from depress to attack
-		if (RegisterType::EG_HAS_DEPRESS && m_env_state == EG_DEPRESS && m_env_attenuation >= 0x200)
-			start_attack();
 
 		// transition from release to reverb, should switch at -18dB
 		if (RegisterType::EG_HAS_REVERB && m_env_state == EG_RELEASE && m_env_attenuation >= 0xc0)
