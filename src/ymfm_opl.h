@@ -566,6 +566,11 @@ public:
 	uint32_t sample_rate(uint32_t input_clock) const { return m_fm.sample_rate(input_clock); }
 	void invalidate_caches() { m_fm.invalidate_caches(); }
 
+	// the ROM/RAM bit of the ADPCM-B memory (bit 0 of $08); the accesses go
+	// out as ACCESS_ADPCM_B either way, so a host that keeps a ROM apart from
+	// the RAM checks this from ymfm_external_read() and ymfm_external_write()
+	uint32_t adpcm_b_rom_ram() const { return m_adpcm_b.regs().rom_ram(); }
+
 	// read access
 	uint8_t read_status();
 	uint8_t read_data();
@@ -580,9 +585,14 @@ public:
 	void generate(output_data *output, uint32_t numsamples = 1);
 
 protected:
+	// pass the ADPCM-B start and stop addresses on to the engine
+	void write_adpcm_b_addresses();
+
 	// internal state
 	uint8_t m_address;               // address register
 	uint8_t m_io_ddr;                // data direction register for I/O
+	uint8_t m_adpcm_memory;          // bits 1-0 of $08: 64K, ROM
+	uint8_t m_adpcm_addresses[4];    // $09-$0C: start and stop addresses as written
 	fm_engine m_fm;                  // core FM engine
 	adpcm_b_engine m_adpcm_b;        // ADPCM-B engine
 };
