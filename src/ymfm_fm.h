@@ -115,6 +115,7 @@ public:
 	//        bool EG_HAS_REVERB: True if the chip has a faux reverb envelope stage (OPQ/OPZ)
 	//           bool EG_HAS_SSG: True if the chip has SSG envelope support (OPN)
 	//     bool EG_LOW_PRECISION: True if the envelope has 7 bits of 0.375dB and is cut off near 48dB (OPLL)
+	//   bool EG_HAS_KEYON_RESET: True if a key on starts the attack from 0x280 unless the attack rate is 63 (OPZ)
 	//      bool MODULATOR_DELAY: True if the modulator is delayed by 1 sample (OPL pre-OPL3)
 	//
 	static constexpr bool DYNAMIC_OPS = false;
@@ -122,6 +123,7 @@ public:
 	static constexpr bool EG_HAS_REVERB = false;
 	static constexpr bool EG_HAS_SSG = false;
 	static constexpr bool EG_LOW_PRECISION = false;
+	static constexpr bool EG_HAS_KEYON_RESET = false;
 	static constexpr bool MODULATOR_DELAY = false;
 
 	// system-wide register defaults
@@ -178,8 +180,9 @@ class fm_operator
 	// "quiet" value, used to optimize when we can skip doing work
 	static constexpr uint32_t EG_QUIET = RegisterType::EG_LOW_PRECISION ? EG_MAX - 1 : 0x380;
 
-	// attack rate at which attenuation immediately goes to 0
-	static constexpr uint32_t EG_ATTACK_FULL = RegisterType::EG_LOW_PRECISION ? 60 : 62;
+	// attack rate at which attenuation immediately goes to 0; on the OPZ only
+	// 63 does, as in nukeykt's YM2414-LLE
+	static constexpr uint32_t EG_ATTACK_FULL = RegisterType::EG_LOW_PRECISION ? 60 : (RegisterType::EG_HAS_KEYON_RESET ? 63 : 62);
 
 public:
 	// constructor

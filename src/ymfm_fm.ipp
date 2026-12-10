@@ -555,6 +555,12 @@ void fm_operator<RegisterType>::start_attack(bool is_restart)
 	// if the attack rate >= EG_ATTACK_FULL then immediately go to max attenuation
 	if (m_cache.eg_rate[EG_ATTACK] >= EG_ATTACK_FULL)
 		m_env_attenuation = 0;
+
+	// otherwise the OPZ starts the attack from 0x280, as in nukeykt's
+	// YM2414-LLE (the drop at a re-key during the release was measured on a
+	// real YM2414)
+	else if (RegisterType::EG_HAS_KEYON_RESET)
+		m_env_attenuation = 0x280;
 }
 
 
