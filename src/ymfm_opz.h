@@ -49,19 +49,22 @@ namespace ymfm
 // OPZ register map:
 //
 //      System-wide registers:
-//           08 -----xxx Load preset (not sure how it gets saved)
+//           08 -xxxx--- Key on/off operator mask
+//              -----xxx Channel select
 //           0F x------- Noise enable
 //              ---xxxxx Noise frequency
 //           10 xxxxxxxx Timer A value (upper 8 bits)
 //           11 ------xx Timer A value (lower 2 bits)
 //           12 xxxxxxxx Timer B value
 //           14 x------- CSM mode
+//              -x------ Reset envelope interrupt
 //              --x----- Reset timer B
 //              ---x---- Reset timer A
 //              ----x--- Enable timer B
 //              -----x-- Enable timer A
 //              ------x- Load timer B
 //              -------x Load timer A
+//           15 ------xx 3: channels 6-7 watch operator 2 for the envelope interrupt
 //           16 xxxxxxxx LFO #2 frequency
 //           17 0xxxxxxx AM LFO #2 depth
 //              1xxxxxxx PM LFO #2 depth
@@ -77,7 +80,7 @@ namespace ymfm
 //     Per-channel registers (channel in address bits 0-2)
 //        00-07 xxxxxxxx Channel volume
 //        20-27 x------- Pan right
-//              -x------ Key on (0)/off(1)
+//              -x------ Envelope interrupt enable
 //              --xxx--- Feedback level for operator 1 (0-7)
 //              -----xxx Operator connection algorithm (0-7)
 //        28-2F -xxxxxxx Key code
@@ -145,6 +148,8 @@ public:
 	static constexpr uint8_t STATUS_TIMERB = 0x02;
 	static constexpr uint8_t STATUS_BUSY = 0x80;
 	static constexpr uint8_t STATUS_IRQ = 0;
+	static constexpr uint8_t STATUS_EG_INTERRUPT = 0x20;
+	static constexpr uint8_t STATUS_EG_CHANNEL = 0x5c;
 
 	// constructor
 	opz_registers();
@@ -206,6 +211,7 @@ public:
 	uint32_t enable_timer_a() const                  { return byte(0x14, 2, 1); }
 	uint32_t load_timer_b() const                    { return byte(0x14, 1, 1); }
 	uint32_t load_timer_a() const                    { return byte(0x14, 0, 1); }
+	uint32_t eg_interrupt_select() const             { return byte(0x15, 0, 2); }
 	uint32_t lfo2_pm_depth() const                   { return byte(0x188, 0, 7); } // fake
 	uint32_t lfo2_rate() const                       { return byte(0x16, 0, 8); }
 	uint32_t lfo2_am_depth() const                   { return byte(0x17, 0, 7); }
@@ -225,7 +231,7 @@ public:
 	uint32_t ch_output_1(uint32_t choffs) const      { return byte(0x20, 7, 1, choffs) | byte(0x30, 0, 1, choffs); }
 	uint32_t ch_output_2(uint32_t choffs) const      { return 0; }
 	uint32_t ch_output_3(uint32_t choffs) const      { return 0; }
-	uint32_t ch_key_on(uint32_t choffs) const        { return byte(0x20, 6, 1, choffs); }
+	uint32_t ch_eg_interrupt_enable(uint32_t choffs) const { return byte(0x20, 6, 1, choffs); }
 	uint32_t ch_feedback(uint32_t choffs) const      { return byte(0x20, 3, 3, choffs); }
 	uint32_t ch_algorithm(uint32_t choffs) const     { return byte(0x20, 0, 3, choffs); }
 	uint32_t ch_block_freq(uint32_t choffs) const    { return word(0x28, 0, 7, 0x30, 2, 6, choffs); }
@@ -321,6 +327,9 @@ public:
 	void generate(output_data *output, uint32_t numsamples = 1);
 
 protected:
+	// signal the envelope interrupt
+	void check_eg_interrupt();
+
 	// internal state
 	uint8_t m_address;               // address register
 	fm_engine m_fm;                  // core FM engine
