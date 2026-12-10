@@ -788,26 +788,6 @@ uint32_t fm_operator<RegisterType>::envelope_attenuation(uint32_t am_offset) con
 }
 
 
-//-------------------------------------------------
-//  ssg_inverted - return non-zero if SSG-EG
-//  inverts the output
-//-------------------------------------------------
-
-template<class RegisterType>
-uint8_t fm_operator<RegisterType>::ssg_inverted() const
-{
-	return uint8_t(m_key_state & ssg_inverted_ignoring_key());
-}
-
-template<class RegisterType>
-uint8_t fm_operator<RegisterType>::ssg_inverted_ignoring_key() const
-{
-	if (!m_regs.op_ssg_eg_enable(m_opoffs))
-		return 0;
-	return uint8_t(m_ssg_direction ^ bitfield(m_regs.op_ssg_eg_mode(m_opoffs), 2));
-}
-
-
 
 //*********************************************************
 //  FM CHANNEL

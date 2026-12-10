@@ -229,8 +229,13 @@ private:
 
 	// SSG-EG inversion of the output: the direction XOR the inverted start bit
 	// of the current mode, while the key is on
-	uint8_t ssg_inverted() const;
-	uint8_t ssg_inverted_ignoring_key() const;
+	uint8_t ssg_inverted() const { return uint8_t(m_key_state & ssg_inverted_ignoring_key()); }
+	uint8_t ssg_inverted_ignoring_key() const
+	{
+		if (!m_regs.op_ssg_eg_enable(m_opoffs))
+			return 0;
+		return uint8_t(m_ssg_direction ^ bitfield(m_regs.op_ssg_eg_mode(m_opoffs), 2));
+	}
 
 	// internal state
 	uint32_t m_choffs;                     // channel offset in registers
