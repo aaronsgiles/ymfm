@@ -114,6 +114,7 @@ public:
 	//       bool EG_HAS_DEPRESS: True if the chip has a DP ("depress"?) envelope stage (OPLL)
 	//        bool EG_HAS_REVERB: True if the chip has a faux reverb envelope stage (OPQ/OPZ)
 	//           bool EG_HAS_SSG: True if the chip has SSG envelope support (OPN)
+	//     bool EG_LOW_PRECISION: True if the envelope has 7 bits of 0.375dB and is cut off near 48dB (OPLL)
 	//   bool EG_HAS_KEYON_RESET: True if a key on starts the attack from 0x280 unless the attack rate is 63 (OPZ)
 	//      bool MODULATOR_DELAY: True if the modulator is delayed by 1 sample (OPL pre-OPL3)
 	//
@@ -121,6 +122,7 @@ public:
 	static constexpr bool EG_HAS_DEPRESS = false;
 	static constexpr bool EG_HAS_REVERB = false;
 	static constexpr bool EG_HAS_SSG = false;
+	static constexpr bool EG_LOW_PRECISION = false;
 	static constexpr bool EG_HAS_KEYON_RESET = false;
 	static constexpr bool MODULATOR_DELAY = false;
 
@@ -166,8 +168,21 @@ template<class RegisterType> class fm_engine_base;
 template<class RegisterType>
 class fm_operator
 {
+	// the low precision envelope generator EG_LOW_PRECISION is 7 bits vs. 10 bits as found
+	// in all other Yamaha chips; to save 3 bits, the chip drops the two least significant
+	// bits, and also limits the max attenuation to 47.6dB by eliminating the most
+	// significant bit as well. We continue to store the level as if it were 10 bits, so
+	// just simply shifted up 2 bits.
+
+	// maximum value is 0x7f << 2 (47.6dB), versus 03ff (96dB)
+	static constexpr uint32_t EG_MAX = RegisterType::EG_LOW_PRECISION ? (0x7f << 2) : 0x3ff;
+
 	// "quiet" value, used to optimize when we can skip doing work
-	static constexpr uint32_t EG_QUIET = 0x380;
+	static constexpr uint32_t EG_QUIET = RegisterType::EG_LOW_PRECISION ? EG_MAX - 1 : 0x380;
+
+	// attack rate at which attenuation immediately goes to 0; on the OPZ only
+	// 63 does, as in nukeykt's YM2414-LLE
+	static constexpr uint32_t EG_ATTACK_FULL = RegisterType::EG_LOW_PRECISION ? 60 : (RegisterType::EG_HAS_KEYON_RESET ? 63 : 62);
 
 public:
 	// constructor
