@@ -220,15 +220,17 @@ public:
 
 	// per-channel registers
 	uint32_t ch_volume(uint32_t choffs) const        { return byte(0x00, 0, 8, choffs); }
-	uint32_t ch_output_any(uint32_t choffs) const    { return byte(0x20, 7, 1, choffs) | byte(0x30, 0, 1, choffs); }
-	uint32_t ch_output_0(uint32_t choffs) const      { return byte(0x30, 0, 1, choffs); }
-	uint32_t ch_output_1(uint32_t choffs) const      { return byte(0x20, 7, 1, choffs) | byte(0x30, 0, 1, choffs); }
+	// bit 7 of $20-$27 picks one of the two outputs; both are used only while
+	// bit 2 of $0A and bit 0 of $30-$37 are set (YM2414-LLE, and a real YM2414)
+	uint32_t ch_output_any(uint32_t) const           { return 1; }
+	uint32_t ch_output_0(uint32_t choffs) const      { return (byte(0x20, 7, 1, choffs) ^ 1) | ch_output_both(choffs); }
+	uint32_t ch_output_1(uint32_t choffs) const      { return byte(0x20, 7, 1, choffs) | ch_output_both(choffs); }
 	uint32_t ch_output_2(uint32_t choffs) const      { return 0; }
 	uint32_t ch_output_3(uint32_t choffs) const      { return 0; }
 	uint32_t ch_key_on(uint32_t choffs) const        { return byte(0x20, 6, 1, choffs); }
 	uint32_t ch_feedback(uint32_t choffs) const      { return byte(0x20, 3, 3, choffs); }
 	uint32_t ch_algorithm(uint32_t choffs) const     { return byte(0x20, 0, 3, choffs); }
-	uint32_t ch_block_freq(uint32_t choffs) const    { return word(0x28, 0, 7, 0x30, 2, 6, choffs); }
+	uint32_t ch_block_freq(uint32_t choffs) const    { return (ch_key_code(choffs) << 6) | byte(0x30, 2, 6, choffs); }
 	uint32_t ch_lfo_pm_sens(uint32_t choffs) const   { return byte(0x38, 4, 3, choffs); }
 	uint32_t ch_lfo_am_sens(uint32_t choffs) const   { return byte(0x38, 0, 2, choffs); }
 	uint32_t ch_lfo2_pm_sens(uint32_t choffs) const  { return byte(0x180, 4, 3, choffs); } // fake
@@ -266,6 +268,12 @@ protected:
 	{
 		return (byte(offset1, start1, count1, extra_offset) << count2) | byte(offset2, start2, count2, extra_offset);
 	}
+
+	// return non-zero if the channel goes to both outputs
+	uint32_t ch_output_both(uint32_t choffs) const   { return byte(0x0a, 2, 1) & byte(0x30, 0, 1, choffs); }
+
+	// return the key code of the channel, moved by bits 1-0 of $30-$37
+	uint32_t ch_key_code(uint32_t choffs) const;
 
 	// internal state
 	uint32_t m_lfo_counter[2];            // LFO counter
