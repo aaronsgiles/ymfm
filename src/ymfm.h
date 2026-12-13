@@ -514,6 +514,13 @@ public:
 	// engine_mode_write() method
 	virtual void ymfm_sync_mode_write(uint8_t data) { m_engine->engine_mode_write(data); }
 
+	// the chip implementation calls this instead of ymfm_sync_mode_write()
+	// when a mode register write has an internal propagation delay (in master
+	// clocks) before clearing timer status / deasserting IRQ; hosts with
+	// cycle-level scheduling should call engine_mode_write() after the
+	// specified number of clocks, otherwise fall back to immediate sync
+	virtual void ymfm_sync_mode_write_delayed(uint8_t data, uint32_t clocks) { ymfm_sync_mode_write(data); }
+
 	// the chip implementation calls this when the chip's status has changed,
 	// which may affect the interrupt state; our responsibility is to ensure
 	// the system is up to date before calling the engine's
