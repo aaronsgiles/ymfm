@@ -1224,9 +1224,9 @@ void fm_engine_base<RegisterType>::reset()
 	// register type-specific initialization
 	m_regs.reset();
 
-	// explicitly write to the mode register since it has side-effects
+	// explicitly apply a mode register reset immediately without bus write delay
 	// QUESTION: old cores initialize this to 0x30 -- who is right?
-	write(RegisterType::REG_MODE, 0);
+	m_intf.ymfm_sync_mode_write(0);
 
 	// reset the channels
 	for (auto &chan : m_channel)
@@ -1406,7 +1406,10 @@ void fm_engine_base<RegisterType>::write(uint16_t regnum, uint8_t data)
 	// schedule these writes to ensure ordering with timers
 	if (regnum == RegisterType::REG_MODE)
 	{
-		m_intf.ymfm_sync_mode_write(data);
+		if (RegisterType::MODE_WRITE_DELAY != 0)
+			m_intf.ymfm_sync_mode_write_delayed(data, uint32_t(RegisterType::MODE_WRITE_DELAY));
+		else
+			m_intf.ymfm_sync_mode_write(data);
 		return;
 	}
 
