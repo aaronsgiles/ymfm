@@ -1290,15 +1290,24 @@ uint32_t fm_engine_base<RegisterType>::clock(uint32_t chanmask)
 		if (RegisterType::DYNAMIC_OPS)
 			assign_operators();
 
-		// call each channel to prepare
+		// call each channel to prepare; a CSM key on lasts one sample, so
+		// the channels it keys on now are prepared again on the next clock
+		// to key them off (found from the operators' key on state, so a
+		// restored state keys them off as well)
+		uint32_t csm_keyoff = 0;
 		m_active_channels = 0;
 		for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
 			if (bitfield(chanmask, chnum))
+			{
+				if (m_channel[chnum]->csm_keyon_live())
+					csm_keyoff |= 1 << chnum;
 				if (m_channel[chnum]->prepare())
 					m_active_channels |= 1 << chnum;
+			}
 
 		// reset the modified channels and prepare count
-		m_modified_channels = m_prepare_count = 0;
+		m_modified_channels = csm_keyoff;
+		m_prepare_count = 0;
 	}
 
 	// if the envelope clock divider is 1, just increment by 4;
