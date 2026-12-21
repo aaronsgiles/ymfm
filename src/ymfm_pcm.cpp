@@ -125,7 +125,9 @@ void pcm_registers::cache_channel_data(uint32_t choffs, pcm_cache &cache)
 	cache.eg_rate[EG_DECAY] = effective_rate(ch_decay_rate(choffs), correction);
 	cache.eg_rate[EG_SUSTAIN] = effective_rate(ch_sustain_rate(choffs), correction);
 	cache.eg_rate[EG_RELEASE] = effective_rate(ch_release_rate(choffs), correction);
-	cache.eg_rate[EG_REVERB] = 5;
+
+	// pseudo-reverb decays like a register value of 5, with no correction
+	cache.eg_rate[EG_REVERB] = 5 * 4;
 }
 
 
