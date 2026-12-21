@@ -125,17 +125,9 @@ void pcm_registers::cache_channel_data(uint32_t choffs, pcm_cache &cache)
 	cache.eg_rate[EG_DECAY] = effective_rate(ch_decay_rate(choffs), correction);
 	cache.eg_rate[EG_SUSTAIN] = effective_rate(ch_sustain_rate(choffs), correction);
 	cache.eg_rate[EG_RELEASE] = effective_rate(ch_release_rate(choffs), correction);
-	cache.eg_rate[EG_REVERB] = 5;
 
-	// if damping is on, override some things; essentially decay at a hardcoded
-	// rate of 48 until -12db (0x80), then at maximum rate for the rest
-	if (ch_damp(choffs) != 0)
-	{
-		cache.eg_rate[EG_DECAY] = 48;
-		cache.eg_rate[EG_SUSTAIN] = 63;
-		cache.eg_rate[EG_RELEASE] = 63;
-		cache.eg_sustain = 0x80;
-	}
+	// pseudo-reverb decays like a register value of 5, with no correction
+	cache.eg_rate[EG_REVERB] = 5 * 4;
 }
 
 
@@ -267,8 +259,12 @@ void pcm_channel::clock(uint32_t env_counter)
 	// LFO speed value
 	m_lfo_counter += m_cache.lfo_step;
 
-	// clock the envelope
-	clock_envelope(env_counter);
+	// clock the envelope; the envelope generator only clocks every
+	// other sample in order to make the PCM envelopes line up with the
+	// FM envelopes (after taking into account the different FM sampling
+	// rate)
+	if (bitfield(env_counter, 0) == 0)
+		clock_envelope(env_counter >> 1);
 
 	// determine the step after applying vibrato
 	uint32_t step = m_cache.step;
@@ -503,6 +499,16 @@ void pcm_channel::clock_envelope(uint32_t env_counter)
 	// fetch the appropriate 6-bit rate value from the cache
 	uint32_t rate = m_cache.eg_rate[m_eg_state];
 
+	// damping overrides the rate: an attack stops where it is, and any other
+	// state decays at a hardcoded rate of 48 until -12dB (0x80), then at
+	// maximum rate for the rest
+	if (m_regs.ch_damp(m_choffs))
+	{
+		if (m_eg_state == EG_ATTACK)
+			return;
+		rate = (m_env_attenuation < 0x80) ? 48 : 63;
+	}
+
 	// compute the rate shift value; this is the shift needed to
 	// apply to the env_counter such that it becomes a 5.11 fixed
 	// point number
@@ -645,16 +651,13 @@ void pcm_engine::clock(uint32_t chanmask)
 		m_modified_channels = m_prepare_count = 0;
 	}
 
-	// increment the envelope counter; the envelope generator
-	// only clocks every other sample in order to make the PCM
-	// envelopes line up with the FM envelopes (after taking into
-	// account the different FM sampling rate)
+	// increment the envelope counter
 	m_env_counter++;
 
 	// now update the state of all the channels and operators
 	for (int chnum = 0; chnum < CHANNELS; chnum++)
 		if (bitfield(chanmask, chnum))
-			m_channel[chnum]->clock(m_env_counter >> 1);
+			m_channel[chnum]->clock(m_env_counter);
 }
 
 
