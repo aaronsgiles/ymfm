@@ -126,16 +126,6 @@ void pcm_registers::cache_channel_data(uint32_t choffs, pcm_cache &cache)
 	cache.eg_rate[EG_SUSTAIN] = effective_rate(ch_sustain_rate(choffs), correction);
 	cache.eg_rate[EG_RELEASE] = effective_rate(ch_release_rate(choffs), correction);
 	cache.eg_rate[EG_REVERB] = 5;
-
-	// if damping is on, override some things; essentially decay at a hardcoded
-	// rate of 48 until -12db (0x80), then at maximum rate for the rest
-	if (ch_damp(choffs) != 0)
-	{
-		cache.eg_rate[EG_DECAY] = 48;
-		cache.eg_rate[EG_SUSTAIN] = 63;
-		cache.eg_rate[EG_RELEASE] = 63;
-		cache.eg_sustain = 0x80;
-	}
 }
 
 
@@ -506,6 +496,16 @@ void pcm_channel::clock_envelope(uint32_t env_counter)
 
 	// fetch the appropriate 6-bit rate value from the cache
 	uint32_t rate = m_cache.eg_rate[m_eg_state];
+
+	// damping overrides the rate: an attack stops where it is, and any other
+	// state decays at a hardcoded rate of 48 until -12dB (0x80), then at
+	// maximum rate for the rest
+	if (m_regs.ch_damp(m_choffs))
+	{
+		if (m_eg_state == EG_ATTACK)
+			return;
+		rate = (m_env_attenuation < 0x80) ? 48 : 63;
+	}
 
 	// compute the rate shift value; this is the shift needed to
 	// apply to the env_counter such that it becomes a 5.11 fixed
