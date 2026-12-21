@@ -730,7 +730,14 @@ void pcm_engine::write(uint32_t regnum, uint8_t data)
 
 	// however, process keyons immediately
 	if (regnum >= 0x68 && regnum <= 0x7f)
+	{
 		m_channel[regnum - 0x68]->keyonoff(bitfield(data, 7));
+
+		// reset the LFO here as well, in case the bit is cleared again
+		// before the next clock
+		if (bitfield(data, 5) != 0)
+			m_channel[regnum - 0x68]->reset_lfo();
+	}
 
 	// and also wavetable writes
 	else if (regnum >= 0x08 && regnum <= 0x1f)

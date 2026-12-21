@@ -266,6 +266,9 @@ public:
 	// signal key on/off
 	void keyonoff(bool on);
 
+	// restart the LFO from the beginning of its cycle
+	void reset_lfo() { m_lfo_counter = 0; }
+
 	// load a new wavetable entry
 	void load_wavetable();
 
