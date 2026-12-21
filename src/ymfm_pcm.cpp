@@ -73,6 +73,10 @@ void pcm_registers::cache_channel_data(uint32_t choffs, pcm_cache &cache)
 	uint32_t fnum = ch_fnumber(choffs);
 	cache.step = ((0x400 | fnum) << (octave + 7)) >> 2;
 
+	// vibrato adds to the F-number ahead of the octave shift, so keep both
+	cache.fnum = 0x400 | fnum;
+	cache.octave = octave;
+
 	// total level is computed as a .10 value for interpolation
 	cache.total_level = ch_total_level(choffs) << 10;
 
@@ -102,11 +106,8 @@ void pcm_registers::cache_channel_data(uint32_t choffs, pcm_cache &cache)
 	static const uint8_t s_am_depth[8] = { 0, 0x14, 0x20, 0x28, 0x30, 0x40, 0x50, 0x80 };
 	cache.am_depth = s_am_depth[ch_am_depth(choffs)];
 
-	// PM LFO depth values; these are converted from the manual's cents values
-	// into f-numbers; the computations come out quite cleanly so pretty sure
-	// these are correct
-	static const uint8_t s_pm_depth[8] = { 0, 2, 3, 4, 6, 12, 24, 48 };
-	cache.pm_depth = s_pm_depth[ch_vibrato(choffs)];
+	// PM LFO depth is applied in lfo_pm_offset()
+	cache.pm_depth = ch_vibrato(choffs);
 
 	// 4-bit sustain level, but 15 means 31 so effectively 5 bits
 	cache.eg_sustain = ch_sustain_level(choffs);
@@ -273,15 +274,7 @@ void pcm_channel::clock(uint32_t env_counter)
 	// determine the step after applying vibrato
 	uint32_t step = m_cache.step;
 	if (m_cache.pm_depth != 0)
-	{
-		// shift the LFO by 1/4 cycle for PM so that it starts at 0
-		uint32_t lfo_shifted = m_lfo_counter + (1 << 16);
-		int32_t lfo_value = bitfield(lfo_shifted, 10, 7);
-		if (bitfield(lfo_shifted, 17) != 0)
-			lfo_value ^= 0x7f;
-		lfo_value -= 0x40;
-		step += (lfo_value * int32_t(m_cache.pm_depth)) >> 7;
-	}
+		step = ((m_cache.fnum + lfo_pm_offset()) << (m_cache.octave + 7)) >> 2;
 
 	// advance the sample step and loop as needed
 	m_curpos = m_nextpos;
@@ -483,6 +476,34 @@ void pcm_channel::start_release()
 	if (m_eg_state >= EG_RELEASE)
 		return;
 	m_eg_state = EG_RELEASE;
+}
+
+
+//-------------------------------------------------
+//  lfo_pm_offset - return the offset that vibrato
+//  adds to the F-number at this point of the LFO
+//-------------------------------------------------
+
+int32_t pcm_channel::lfo_pm_offset() const
+{
+	// an LFO cycle has 64 steps: the magnitude goes from 0 to 15 and back
+	// to 0, first with a positive sign and then with a negative one
+	uint32_t lfo_step = bitfield(m_lfo_counter, 12, 6);
+	uint32_t offset = bitfield(lfo_step, 0, 4);
+	if (bitfield(lfo_step, 4) != 0)
+		offset ^= 0xf;
+
+	// scale by the depth; bit 9 of the F-number adds another half, while the
+	// lower bits make no difference; the depths, and the truncation at each
+	// stage, reproduce the values measured on a real YMF278B
+	static const uint8_t s_pm_scale[8] = { 0, 3, 2, 3, 2, 4, 4, 4 };
+	static const uint8_t s_pm_shift[8] = { 0, 4, 3, 3, 2, 2, 1, 0 };
+	offset = (offset * s_pm_scale[m_cache.pm_depth]) >> 2;
+	if (bitfield(m_cache.fnum, 9) != 0)
+		offset += offset >> 1;
+	offset = (offset << 2) >> s_pm_shift[m_cache.pm_depth];
+
+	return (bitfield(lfo_step, 5) != 0) ? -int32_t(offset) : int32_t(offset);
 }
 
 

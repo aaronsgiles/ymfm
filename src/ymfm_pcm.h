@@ -99,7 +99,9 @@ struct pcm_cache
 	uint8_t eg_rate[EG_STATES];       // envelope rate, including KSR
 	uint8_t lfo_step;                 // stepping value for LFO
 	uint8_t am_depth;                 // scale value for AM LFO
-	uint8_t pm_depth;                 // scale value for PM LFO
+	uint8_t pm_depth;                 // depth of the PM LFO (0-7)
+	uint32_t fnum;                    // F-number, including the implied top bit
+	int32_t octave;                   // octave, sign-extended
 };
 
 
@@ -271,6 +273,7 @@ private:
 	// internal helpers
 	void start_attack();
 	void start_release();
+	int32_t lfo_pm_offset() const;
 	void clock_envelope(uint32_t env_counter);
 	int16_t fetch_sample() const;
 	uint8_t read_pcm(uint32_t address) const;
