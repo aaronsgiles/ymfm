@@ -267,8 +267,12 @@ void pcm_channel::clock(uint32_t env_counter)
 	// LFO speed value
 	m_lfo_counter += m_cache.lfo_step;
 
-	// clock the envelope
-	clock_envelope(env_counter);
+	// clock the envelope; the envelope generator only clocks every
+	// other sample in order to make the PCM envelopes line up with the
+	// FM envelopes (after taking into account the different FM sampling
+	// rate)
+	if (bitfield(env_counter, 0) == 0)
+		clock_envelope(env_counter >> 1);
 
 	// determine the step after applying vibrato
 	uint32_t step = m_cache.step;
@@ -645,16 +649,13 @@ void pcm_engine::clock(uint32_t chanmask)
 		m_modified_channels = m_prepare_count = 0;
 	}
 
-	// increment the envelope counter; the envelope generator
-	// only clocks every other sample in order to make the PCM
-	// envelopes line up with the FM envelopes (after taking into
-	// account the different FM sampling rate)
+	// increment the envelope counter
 	m_env_counter++;
 
 	// now update the state of all the channels and operators
 	for (int chnum = 0; chnum < CHANNELS; chnum++)
 		if (bitfield(chanmask, chnum))
-			m_channel[chnum]->clock(m_env_counter >> 1);
+			m_channel[chnum]->clock(m_env_counter);
 }
 
 
