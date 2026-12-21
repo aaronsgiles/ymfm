@@ -265,8 +265,12 @@ bool pcm_channel::prepare()
 void pcm_channel::clock(uint32_t env_counter)
 {
 	// clock the LFO, which is an x.18 value incremented based on the
-	// LFO speed value
-	m_lfo_counter += m_cache.lfo_step;
+	// LFO speed value; the reset bit holds it at 0, where neither AM nor
+	// PM has any effect
+	if (m_regs.ch_lfo_reset(m_choffs))
+		m_lfo_counter = 0;
+	else
+		m_lfo_counter += m_cache.lfo_step;
 
 	// clock the envelope
 	clock_envelope(env_counter);
@@ -452,10 +456,6 @@ void pcm_channel::start_attack()
 	if (m_eg_state == EG_ATTACK)
 		return;
 	m_eg_state = EG_ATTACK;
-
-	// reset the LFO if requested
-	if (m_regs.ch_lfo_reset(m_choffs))
-		m_lfo_counter = 0;
 
 	// if the attack rate == 63 then immediately go to max attenuation
 	if (m_cache.eg_rate[EG_ATTACK] == 63)
