@@ -101,8 +101,10 @@ namespace ymfm
 //           1A -xxxxxxx PM depth
 //
 //     On the YM2164 (OPP):
+//        00-07 xxxxxxxx Total level ramp speed (channel in address bits 0-2)
 //           09 xxxxxx-x Test register, instead of 01
 //              ------x- LFO reset
+//        60-7F x------- Ramp to the new total level
 //
 
 class opm_registers : public fm_registers_base
@@ -163,6 +165,9 @@ public:
 	// clock the noise and LFO, if present, returning LFO PM value
 	int32_t clock_noise_and_lfo();
 
+	// clock the total level ramps (YM2164 only), returning true if any level changed
+	bool clock_total_level();
+
 	// return the AM offset from LFO for the given channel
 	uint32_t lfo_am_offset(uint32_t choffs) const;
 
@@ -210,11 +215,13 @@ public:
 	uint32_t ch_block_freq(uint32_t choffs) const    { return word(0x28, 0, 7, 0x30, 2, 6, choffs); }
 	uint32_t ch_lfo_pm_sens(uint32_t choffs) const   { return byte(0x38, 4, 3, choffs); }
 	uint32_t ch_lfo_am_sens(uint32_t choffs) const   { return byte(0x38, 0, 2, choffs); }
+	uint32_t ch_ramp_speed(uint32_t choffs) const    { return byte(0x00, 0, 8, choffs); } // OPP only
 
 	// per-operator registers
 	uint32_t op_detune(uint32_t opoffs) const        { return byte(0x40, 4, 3, opoffs); }
 	uint32_t op_multiple(uint32_t opoffs) const      { return byte(0x40, 0, 4, opoffs); }
 	uint32_t op_total_level(uint32_t opoffs) const   { return byte(0x60, 0, 7, opoffs); }
+	uint32_t op_ramp_enable(uint32_t opoffs) const   { return byte(0x60, 7, 1, opoffs); } // OPP only
 	uint32_t op_ksr(uint32_t opoffs) const           { return byte(0x80, 6, 2, opoffs); }
 	uint32_t op_attack_rate(uint32_t opoffs) const   { return byte(0x80, 0, 5, opoffs); }
 	uint32_t op_lfo_am_enable(uint32_t opoffs) const { return byte(0xa0, 7, 1, opoffs); }
@@ -245,6 +252,8 @@ protected:
 	uint8_t m_noise_state;                // latched noise state
 	uint8_t m_noise_lfo;                  // latched LFO noise value
 	uint8_t m_lfo_am;                     // current LFO AM value
+	uint8_t m_ramp_counter[CHANNELS];     // total level ramp counters (OPP only)
+	uint32_t m_total_level[OPERATORS];    // current total levels * 8 (OPP only)
 	uint8_t m_regdata[REGISTERS];         // register data
 	int16_t m_lfo_waveform[4][LFO_WAVEFORM_LENGTH]; // LFO waveforms; AM in low 8, PM in upper 8
 	uint16_t m_waveform[WAVEFORMS][WAVEFORM_LENGTH]; // waveforms
@@ -316,9 +325,9 @@ protected:
 // ======================> ym2164
 
 // the YM2164 is almost 100% functionally identical to the YM2151, except
-// it apparently has some mystery registers in the 00-07 range, its test
-// register is at 09 instead of 01, and timer B's frequency is half that of
-// the 2151
+// its test register is at 09 instead of 01, timer B's frequency is half that
+// of the 2151, and a total level written with bit 7 set is reached gradually,
+// at a speed set by registers 00-07
 class ym2164 : public ym2151
 {
 public:
