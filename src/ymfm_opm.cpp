@@ -158,12 +158,25 @@ bool opm_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint3
 {
 	assert(index < REGISTERS);
 
+	// while the fill bit is set, the per-channel and per-operator registers of
+	// the YM2164 only take FF
+	if (register_fill() && (index < 0x08 || index >= 0x20))
+		data = 0xff;
+
 	// LFO AM/PM depth are written to the same register (0x19);
 	// redirect the PM depth to an unused neighbor (0x1a)
 	if (index == 0x19)
 		m_regdata[index + bitfield(data, 7)] = data;
 	else if (index != 0x1a)
 		m_regdata[index] = data;
+
+	// setting the fill bit overwrites the registers, and they stay that way when
+	// it is cleared; the total levels ramp to 7F, since FF has the ramp bit set
+	if (index == 0x09 && register_fill())
+	{
+		std::fill_n(&m_regdata[0x00], 0x08, 0xff);
+		std::fill_n(&m_regdata[0x20], REGISTERS - 0x20, 0xff);
+	}
 
 	// without the ramp, a new total level applies at once
 	if (m_opp && (index & 0xe0) == 0x60 && !op_ramp_enable(index & 0x1f))

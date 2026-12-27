@@ -102,7 +102,8 @@ namespace ymfm
 //
 //     On the YM2164 (OPP):
 //        00-07 xxxxxxxx Total level ramp speed (channel in address bits 0-2)
-//           09 xxxxxx-x Test register, instead of 01
+//           09 xxx-xx-x Test register, instead of 01
+//              ---x---- Fill 00-07 and 20-FF with FF
 //              ------x- LFO reset
 //        60-7F x------- Ramp to the new total level
 //
@@ -186,6 +187,7 @@ public:
 	// system-wide registers
 	uint32_t test() const                            { return byte(m_opp ? 0x09 : 0x01, 0, 8); }
 	uint32_t lfo_reset() const                       { return bitfield(test(), 1); }
+	uint32_t register_fill() const                   { return m_opp ? bitfield(test(), 4) : 0; } // OPP only
 	uint32_t noise_frequency() const                 { return byte(0x0f, 0, 5) ^ 0x1f; }
 	uint32_t noise_enable() const                    { return byte(0x0f, 7, 1); }
 	uint32_t timer_a_value() const                   { return word(0x10, 0, 8, 0x11, 0, 2); }
