@@ -100,6 +100,10 @@ namespace ymfm
 //     Internal (fake) registers:
 //           1A -xxxxxxx PM depth
 //
+//     On the YM2164 (OPP):
+//           09 xxxxxx-x Test register, instead of 01
+//              ------x- LFO reset
+//
 
 class opm_registers : public fm_registers_base
 {
@@ -125,6 +129,9 @@ public:
 
 	// constructor
 	opm_registers();
+
+	// select between the YM2151 and the YM2164 register set
+	void set_opp(bool opp) { m_opp = opp; }
 
 	// reset to initial state
 	void reset();
@@ -172,12 +179,13 @@ public:
 	std::string log_keyon(uint32_t choffs, uint32_t opoffs);
 
 	// system-wide registers
-	uint32_t test() const                            { return byte(0x01, 0, 8); }
-	uint32_t lfo_reset() const                       { return byte(0x01, 1, 1); }
+	uint32_t test() const                            { return byte(m_opp ? 0x09 : 0x01, 0, 8); }
+	uint32_t lfo_reset() const                       { return bitfield(test(), 1); }
 	uint32_t noise_frequency() const                 { return byte(0x0f, 0, 5) ^ 0x1f; }
 	uint32_t noise_enable() const                    { return byte(0x0f, 7, 1); }
 	uint32_t timer_a_value() const                   { return word(0x10, 0, 8, 0x11, 0, 2); }
 	uint32_t timer_b_value() const                   { return byte(0x12, 0, 8); }
+	uint32_t timer_b_prescale() const                { return m_opp ? 32 : 16; }
 	uint32_t csm() const                             { return byte(0x14, 7, 1); }
 	uint32_t reset_timer_b() const                   { return byte(0x14, 5, 1); }
 	uint32_t reset_timer_a() const                   { return byte(0x14, 4, 1); }
@@ -230,6 +238,7 @@ protected:
 	}
 
 	// internal state
+	bool m_opp;                           // true for the YM2164 register set
 	uint32_t m_lfo_counter;               // LFO counter
 	uint32_t m_noise_lfsr;                // noise LFSR state
 	uint8_t m_noise_counter;              // noise counter
@@ -307,8 +316,9 @@ protected:
 // ======================> ym2164
 
 // the YM2164 is almost 100% functionally identical to the YM2151, except
-// it apparently has some mystery registers in the 00-07 range, and timer
-// B's frequency is half that of the 2151
+// it apparently has some mystery registers in the 00-07 range, its test
+// register is at 09 instead of 01, and timer B's frequency is half that of
+// the 2151
 class ym2164 : public ym2151
 {
 public:
