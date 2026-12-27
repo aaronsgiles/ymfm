@@ -491,7 +491,7 @@ private:
 };
 
 // the OPLL's 7-bit envelope is started and clocked by its own code (ymfm_opl.cpp)
-template<> void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter);
+template<> void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter, bool);
 
 
 

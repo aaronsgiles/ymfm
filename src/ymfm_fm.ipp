@@ -443,7 +443,7 @@ bool fm_operator<RegisterType>::prepare()
 //-------------------------------------------------
 
 template<class RegisterType>
-void fm_operator<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
+void fm_operator<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm, bool reverb)
 {
 	// clock the SSG-EG state (OPN/OPNA)
 	if (m_regs.op_ssg_eg_enable(m_opoffs))
@@ -453,7 +453,7 @@ void fm_operator<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
 
 	// clock the envelope if on an envelope cycle; env_counter is a x.2 value
 	if (bitfield(env_counter, 0, 2) == 0)
-		clock_envelope(env_counter >> 2);
+		clock_envelope(env_counter >> 2, reverb);
 
 	// transition from depress to attack after the envelope is updated
 	if (RegisterType::EG_HAS_DEPRESS && m_env_state == EG_DEPRESS && m_env_attenuation >= 0x1f0)
@@ -676,7 +676,7 @@ void fm_operator<RegisterType>::clock_ssg_eg_state()
 //-------------------------------------------------
 
 template<class RegisterType>
-void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
+void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter, bool reverb)
 {
 	// handle attack->decay transitions
 	if (m_env_state == EG_ATTACK && m_env_attenuation == 0)
@@ -692,6 +692,10 @@ void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
 
 	// fetch the appropriate 6-bit rate value from the cache
 	uint32_t rate = m_cache.eg_rate[m_env_state];
+
+	// the reverb rate of the OPZ replaces the decay and sustain rates as well
+	if (RegisterType::EG_HAS_CHANNEL_REVERB && reverb && m_cache.eg_reverb && m_env_state != EG_ATTACK)
+		rate = m_cache.eg_rate[EG_REVERB];
 
 	// compute the rate shift value; this is the shift needed to
 	// apply to the env_counter such that it becomes a 5.11 fixed
@@ -880,9 +884,13 @@ void fm_channel<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
 	m_feedback[0] = m_feedback[1];
 	m_feedback[1] = m_feedback_in;
 
+	// on the OPZ, all operators switch to their reverb rates once operator 4 is
+	// far enough down
+	bool reverb = RegisterType::EG_HAS_CHANNEL_REVERB && m_op[3]->reverb_reached();
+
 	for (uint32_t opnum = 0; opnum < m_op.size(); opnum++)
 		if (m_op[opnum] != nullptr)
-			m_op[opnum]->clock(env_counter, lfo_raw_pm);
+			m_op[opnum]->clock(env_counter, lfo_raw_pm, reverb);
 
 /*
 useful temporary code for envelope debugging

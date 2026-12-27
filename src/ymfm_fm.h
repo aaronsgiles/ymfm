@@ -75,6 +75,7 @@ struct opdata_cache
 	uint32_t eg_sustain;              // sustain level, shifted up to envelope values
 	uint8_t eg_rate[EG_STATES];       // envelope rate, including KSR
 	uint8_t eg_shift = 0;             // envelope shift amount
+	bool eg_reverb = false;           // true to use the reverb rate once the channel switches to it
 };
 
 
@@ -112,7 +113,8 @@ public:
 	// the following constants are uncommon:
 	//          bool DYNAMIC_OPS: True if ops/channel can be changed at runtime (OPL3+)
 	//       bool EG_HAS_DEPRESS: True if the chip has a DP ("depress"?) envelope stage (OPLL)
-	//        bool EG_HAS_REVERB: True if the chip has a faux reverb envelope stage (OPQ/OPZ)
+	//        bool EG_HAS_REVERB: True if the chip has a faux reverb envelope stage (OPQ)
+	// bool EG_HAS_CHANNEL_REVERB: True if one operator switches its channel to the reverb rates (OPZ)
 	//           bool EG_HAS_SSG: True if the chip has SSG envelope support (OPN)
 	//     bool EG_LOW_PRECISION: True if the envelope has 7 bits of 0.375dB and is cut off near 48dB (OPLL)
 	//      bool MODULATOR_DELAY: True if the modulator is delayed by 1 sample (OPL pre-OPL3)
@@ -120,6 +122,7 @@ public:
 	static constexpr bool DYNAMIC_OPS = false;
 	static constexpr bool EG_HAS_DEPRESS = false;
 	static constexpr bool EG_HAS_REVERB = false;
+	static constexpr bool EG_HAS_CHANNEL_REVERB = false;
 	static constexpr bool EG_HAS_SSG = false;
 	static constexpr bool EG_LOW_PRECISION = false;
 	static constexpr bool MODULATOR_DELAY = false;
@@ -133,6 +136,7 @@ public:
 	// per-operator register defaults
 	uint32_t op_ssg_eg_enable(uint32_t opoffs) const { return 0; } // OPN(A) only
 	uint32_t op_ssg_eg_mode(uint32_t opoffs) const   { return 0; } // OPN(A) only
+	uint32_t op_reverb_level(uint32_t) const         { return 0; } // OPZ only
 
 protected:
 	// helper to encode four operator numbers into a 32-bit value in the
@@ -202,7 +206,10 @@ public:
 	bool prepare();
 
 	// master clocking function
-	void clock(uint32_t env_counter, int32_t lfo_raw_pm);
+	void clock(uint32_t env_counter, int32_t lfo_raw_pm, bool reverb);
+
+	// return true if we are far enough down to switch our channel to the reverb rates
+	bool reverb_reached() const { return m_env_state != EG_ATTACK && uint32_t(m_env_attenuation >> m_cache.eg_shift) >= m_regs.op_reverb_level(m_opoffs); }
 
 	// return the current phase value
 	uint32_t phase() const { return m_phase >> 10; }
@@ -235,7 +242,7 @@ private:
 	// clock phases
 	void clock_keystate(uint32_t keystate);
 	void clock_ssg_eg_state();
-	void clock_envelope(uint32_t env_counter);
+	void clock_envelope(uint32_t env_counter, bool reverb);
 	void clock_phase(int32_t lfo_raw_pm);
 
 	// return effective attenuation of the envelope
