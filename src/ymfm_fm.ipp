@@ -1514,6 +1514,23 @@ void fm_engine_base<RegisterType>::update_timer(uint32_t tnum, uint32_t enable, 
 
 
 //-------------------------------------------------
+//  csm_keyon - key on all operators of the
+//  channels that CSM mode triggers
+//-------------------------------------------------
+
+template<class RegisterType>
+void fm_engine_base<RegisterType>::csm_keyon()
+{
+	for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
+		if (bitfield(RegisterType::CSM_TRIGGER_MASK, chnum))
+		{
+			m_channel[chnum]->keyonoff(0xf, KEYON_CSM, chnum);
+			m_modified_channels |= 1 << chnum;
+		}
+}
+
+
+//-------------------------------------------------
 //  engine_timer_expired - timer has expired - signal
 //  status and possibly IRQs
 //-------------------------------------------------
@@ -1536,12 +1553,7 @@ void fm_engine_base<RegisterType>::engine_timer_expired(uint32_t tnum)
 
 	// if timer A fired in CSM mode, trigger CSM on all relevant channels
 	if (tnum == 0 && m_regs.csm())
-		for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
-			if (bitfield(RegisterType::CSM_TRIGGER_MASK, chnum))
-			{
-				m_channel[chnum]->keyonoff(0xf, KEYON_CSM, chnum);
-				m_modified_channels |= 1 << chnum;
-			}
+		csm_keyon();
 
 	// reset
 	m_timer_running[tnum] = false;
@@ -1607,6 +1619,12 @@ void fm_engine_base<RegisterType>::engine_mode_write(uint8_t data)
 		// the *16 multiplier is free-running, so the first tick of the clock
 		// is a bit shorter
 		update_timer(1, m_regs.load_timer_b(), -(m_total_clocks & 15));
+
+		// in CSM mode, starting timer A keys on as an overflow does; setting
+		// the CSM bit while the timer runs does not (measured on a real
+		// YM2608 and YM3812; the start also on a YM2151)
+		if (m_regs.csm() && m_regs.load_timer_a() && !m_timer_running[0])
+			csm_keyon();
 		update_timer(0, m_regs.load_timer_a(), 0);
 	}
 }

@@ -476,6 +476,9 @@ protected:
 	// update the state of the given timer
 	void update_timer(uint32_t which, uint32_t enable, int32_t delta_clocks);
 
+	// key on the channels that CSM mode triggers
+	void csm_keyon();
+
 	// internal state
 	ymfm_interface &m_intf;          // reference to the system interface
 	uint32_t m_env_counter;          // envelope counter; low 2 bits are sub-counter
