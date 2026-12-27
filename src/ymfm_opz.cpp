@@ -398,6 +398,11 @@ uint32_t opz_registers::lfo_am_offset(uint32_t choffs) const
 }
 
 
+// coarse detune (DT2) deltas; table uses cents value from manual, converted
+// into 1/64ths
+static constexpr int16_t s_detune2_delta[4] = { 0, (600*64+50)/100, (781*64+50)/100, (950*64+50)/100 };
+
+
 //-------------------------------------------------
 //  cache_operator_data - fill the operator cache
 //  with prefetched data
@@ -421,9 +426,16 @@ void opz_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 	//     BBBCCCCFFFFFF
 	//     ^^^^^
 	//
-	// the 5-bit keycode is just the top 5 bits (block + top 2 bits
-	// of the key code)
-	uint32_t keycode = bitfield(block_freq, 8, 5);
+	// the 5-bit keycode is the top 5 bits (block + top 2 bits of the key
+	// code) of the frequency after DT2 is added; to add it, remove the gaps
+	// in the key code, which leaves 3 semitones (192 counts) per keycode;
+	// in fixed frequency mode DT2 does not move the pitch, but it still
+	// moves the envelope rates (YM2414-LLE)
+	//
+	// QUESTION: YM2414-LLE takes the keycode after the LFO PM is added as
+	// well; is that audible?
+	uint32_t eff_freq = block_freq - (bitfield(block_freq, 8, 5) << 6) + s_detune2_delta[op_detune2(opoffs)];
+	uint32_t keycode = std::min<uint32_t>(eff_freq / 192, 31);
 
 	// detune adjustment
 	cache.detune = detune_adjustment(op_detune(opoffs), keycode);
@@ -504,9 +516,7 @@ uint32_t opz_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, opd
 	}
 	else
 	{
-		// start with coarse detune delta; table uses cents value from
-		// manual, converted into 1/64ths
-		static const int16_t s_detune2_delta[4] = { 0, (600*64+50)/100, (781*64+50)/100, (950*64+50)/100 };
+		// start with coarse detune delta
 		int32_t delta = s_detune2_delta[op_detune2(opoffs)];
 
 		// add in the PM deltas
