@@ -114,6 +114,7 @@ public:
 	//       bool EG_HAS_DEPRESS: True if the chip has a DP ("depress"?) envelope stage (OPLL)
 	//        bool EG_HAS_REVERB: True if the chip has a faux reverb envelope stage (OPQ/OPZ)
 	//           bool EG_HAS_SSG: True if the chip has SSG envelope support (OPN)
+	//        bool EG_CSM_ATTACK: True if the envelope can attack on the sample of a CSM key on (OPM)
 	//     bool EG_LOW_PRECISION: True if the envelope has 7 bits of 0.375dB and is cut off near 48dB (OPLL)
 	//      bool MODULATOR_DELAY: True if the modulator is delayed by 1 sample (OPL pre-OPL3)
 	//  uint32_t MODE_WRITE_DELAY: Master clocks before a mode register write takes effect
@@ -122,6 +123,7 @@ public:
 	static constexpr bool EG_HAS_DEPRESS = false;
 	static constexpr bool EG_HAS_REVERB = false;
 	static constexpr bool EG_HAS_SSG = false;
+	static constexpr bool EG_CSM_ATTACK = false;
 	static constexpr bool EG_LOW_PRECISION = false;
 	static constexpr bool MODULATOR_DELAY = false;
 	static constexpr uint32_t MODE_WRITE_DELAY = 0;
@@ -265,6 +267,7 @@ private:
 	uint8_t m_ssg_direction;               // SSG-EG direction, flipped by the alternating modes (bit 0)
 	uint8_t m_key_state;                   // current key state: on or off (bit 0)
 	uint8_t m_keyon_live;                  // live key on state (bit 0 = direct, bit 1 = rhythm, bit 2 = CSM)
+	bool m_env_hold;                       // don't clock the envelope on this sample (set by each prepare, not saved)
 	opdata_cache m_cache;                  // cached values for performance
 	RegisterType &m_regs;                  // direct reference to registers
 	fm_engine_base<RegisterType> &m_owner; // reference to the owning engine

@@ -380,6 +380,7 @@ fm_operator<RegisterType>::fm_operator(fm_engine_base<RegisterType> &owner, uint
 	m_ssg_direction(0),
 	m_key_state(0),
 	m_keyon_live(0),
+	m_env_hold(false),
 	m_regs(owner.regs()),
 	m_owner(owner)
 {
@@ -400,6 +401,7 @@ void fm_operator<RegisterType>::reset()
 	m_ssg_direction = 0;
 	m_key_state = 0;
 	m_keyon_live = 0;
+	m_env_hold = false;
 }
 
 
@@ -429,6 +431,11 @@ bool fm_operator<RegisterType>::prepare()
 	// cache the data
 	m_regs.cache_operator_data(m_choffs, m_opoffs, m_cache);
 
+	// a key on by CSM alone lasts one sample; except on the OPM the envelope
+	// does not move on that sample, so only an attack rate that reaches full
+	// volume at once can be heard (measured on a real YM2151, YM2608 and YM3812)
+	m_env_hold = (!RegisterType::EG_CSM_ATTACK && m_key_state == 0 && m_keyon_live == (1 << KEYON_CSM));
+
 	// clock the key state
 	clock_keystate(uint32_t(m_keyon_live != 0));
 	m_keyon_live &= ~(1 << KEYON_CSM);
@@ -452,7 +459,7 @@ void fm_operator<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
 		m_ssg_direction = 0;
 
 	// clock the envelope if on an envelope cycle; env_counter is a x.2 value
-	if (bitfield(env_counter, 0, 2) == 0)
+	if (bitfield(env_counter, 0, 2) == 0 && !m_env_hold)
 		clock_envelope(env_counter >> 2);
 
 	// transition from depress to attack after the envelope is updated
