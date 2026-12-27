@@ -457,7 +457,13 @@ void opz_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 	cache.eg_rate[EG_ATTACK] = effective_rate(op_attack_rate(opoffs) * 2, ksrval);
 	cache.eg_rate[EG_DECAY] = effective_rate(op_decay_rate(opoffs) * 2, ksrval);
 	cache.eg_rate[EG_SUSTAIN] = effective_rate(op_sustain_rate(opoffs) * 2, ksrval);
-	cache.eg_rate[EG_RELEASE] = effective_rate(op_release_rate(opoffs) * 4 + 2, ksrval);
+
+	// a release rate of 0 is played as 11 while bit 0 of $15 is set (YM2414-LLE,
+	// and a real YM2414)
+	uint32_t release = op_release_rate(opoffs);
+	if (release == 0 && extended_release() != 0)
+		release = 11;
+	cache.eg_rate[EG_RELEASE] = effective_rate(release * 4 + 2, ksrval);
 	cache.eg_rate[EG_REVERB] = cache.eg_rate[EG_RELEASE];
 	uint32_t reverb = op_reverb_rate(opoffs);
 	if (reverb != 0)
