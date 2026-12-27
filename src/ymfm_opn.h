@@ -52,6 +52,7 @@ namespace ymfm
 //
 //      System-wide registers:
 //           21 xxxxxxxx Test register
+//              ----x--- Hold all phases in reset
 //           22 ----x--- LFO enable [OPNA+ only]
 //              -----xxx LFO rate [OPNA+ only]
 //           24 xxxxxxxx Timer A value (upper 8 bits)
@@ -191,6 +192,7 @@ public:
 
 	// system-wide registers
 	uint32_t test() const                       { return byte(0x21, 0, 8); }
+	uint32_t phase_reset() const                { return bitfield(test(), 3); }
 	uint32_t lfo_enable() const                 { return IsOpnA ? byte(0x22, 3, 1) : 0; }
 	uint32_t lfo_rate() const                   { return IsOpnA ? byte(0x22, 0, 3) : 0; }
 	uint32_t timer_a_value() const              { return word(0x24, 0, 8, 0x25, 0, 2); }

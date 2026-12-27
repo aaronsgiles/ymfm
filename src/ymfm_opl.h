@@ -52,6 +52,7 @@ namespace ymfm
 //
 //      System-wide registers:
 //           01 xxxxxxxx Test register
+//              -----x-- Hold all phases in reset
 //              --x----- Enable OPL compatibility mode [OPL2 only] (0 = enable)
 //           02 xxxxxxxx Timer A value (4 * OPN)
 //           03 xxxxxxxx Timer B value
@@ -200,6 +201,7 @@ public:
 
 	// system-wide registers
 	uint32_t test() const                            { return byte(0x01, 0, 8); }
+	uint32_t phase_reset() const                     { return bitfield(test(), 2); }
 	uint32_t waveform_enable() const                 { return IsOpl2 ? byte(0x01, 5, 1) : (IsOpl3Plus ? 1 : 0); }
 	uint32_t timer_a_value() const                   { return byte(0x02, 0, 8) * 4; } // 8->10 bits
 	uint32_t timer_b_value() const                   { return byte(0x03, 0, 8); }
@@ -293,6 +295,7 @@ using opl4_registers = opl_registers_base<4>;
 //              ------x- Top cymbal key on
 //              -------x High hat key on
 //           0F xxxxxxxx Test register
+//              -----x-- Hold all phases in reset
 //
 //     Per-channel registers (channel in address bits 0-3)
 //        10-18 xxxxxxxx F-number (low 8 bits)
@@ -415,6 +418,7 @@ public:
 	uint32_t rhythm_enable() const                   { return byte(0x0e, 5, 1); }
 	uint32_t rhythm_keyon() const                    { return byte(0x0e, 4, 0); }
 	uint32_t test() const                            { return byte(0x0f, 0, 8); }
+	uint32_t phase_reset() const                     { return bitfield(test(), 2); }
 	uint32_t waveform_enable() const                 { return 1; }
 	uint32_t timer_a_value() const                   { return 0; }
 	uint32_t timer_b_value() const                   { return 0; }
