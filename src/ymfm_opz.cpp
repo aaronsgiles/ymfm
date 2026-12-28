@@ -52,9 +52,10 @@
 // the OPZ have an extra "sync" option which apparently causes the LFO to
 // reset whenever a key on is received.
 //
-// At the channel level, there is an additional 8-bit volume control. This
-// might work as an addition to total level, or some other way. Completely
-// unknown, and unimplemented.
+// At the channel level, there is an additional 8-bit control for how fast the
+// total levels move. A total level written with bit 7 clear applies at once;
+// one written with bit 7 set is approached by 1/8 of a step every (control + 1)
+// samples, as on the YM2164.
 //
 // At the operator level, there are a number of extra features. First, there
 // are 8 different waveforms to choose from. These are different than the
@@ -155,6 +156,8 @@ opz_registers::opz_registers() :
 void opz_registers::reset()
 {
 	std::fill_n(&m_regdata[0], REGISTERS, 0);
+	std::fill_n(&m_ramp_counter[0], CHANNELS, 0);
+	std::fill_n(&m_total_level[0], OPERATORS, 0);
 	std::fill_n(&m_phase_substep[0], OPERATORS, 0);
 
 	// enable output on both channels by default
@@ -180,6 +183,9 @@ void opz_registers::save_restore(ymfm_saved_state &state)
 
 	// the noise waveform is filled in as the LFO runs
 	state.save_restore(m_lfo_waveform[3]);
+
+	state.save_restore(m_ramp_counter);
+	state.save_restore(m_total_level);
 }
 
 
@@ -219,6 +225,10 @@ void opz_registers::operator_map(operator_mapping &dest) const
 bool opz_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint32_t &opmask)
 {
 	assert(index < REGISTERS);
+
+	// without the ramp, a new total level applies at once
+	if ((index & 0xe0) == 0x60 && bitfield(data, 7) == 0)
+		m_total_level[index & 0x1f] = bitfield(data, 0, 7) << 3;
 
 	// special mappings:
 	//   0x16 -> 0x188 if bit 7 is set
@@ -368,6 +378,40 @@ int32_t opz_registers::clock_noise_and_lfo()
 
 
 //-------------------------------------------------
+//  clock_total_level - clock the total level
+//  ramps, returning true if any level changed
+//-------------------------------------------------
+
+bool opz_registers::clock_total_level()
+{
+	bool changed = false;
+	for (uint32_t choffs = 0; choffs < CHANNELS; choffs++)
+	{
+		// each channel takes a step every (speed + 1) samples; the counter is
+		// compared for equality, so it goes all the way around if the speed is
+		// set below it
+		if (m_ramp_counter[choffs]++ != ch_ramp_speed(choffs))
+			continue;
+		m_ramp_counter[choffs] = 0;
+
+		// a step is 1/8 of a total level; unlike the YM2164, which stops 7/8
+		// above a lower target, a real YM2414 reaches it from both sides
+		for (uint32_t opoffs = choffs; opoffs < OPERATORS; opoffs += CHANNELS)
+			if (op_ramp_enable(opoffs))
+			{
+				uint32_t target = op_total_level(opoffs) << 3;
+				if (m_total_level[opoffs] != target)
+				{
+					m_total_level[opoffs] += (m_total_level[opoffs] < target) ? 1 : -1;
+					changed = true;
+				}
+			}
+	}
+	return changed;
+}
+
+
+//-------------------------------------------------
 //  lfo_am_offset - return the AM offset from LFO
 //  for the given channel
 //-------------------------------------------------
@@ -444,8 +488,7 @@ void opz_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 		cache.phase_step = opdata_cache::PHASE_STEP_DYNAMIC;
 
 	// total level, scaled by 8
-	// TODO: how does ch_volume() fit into this?
-	cache.total_level = op_total_level(opoffs) << 3;
+	cache.total_level = m_total_level[opoffs];
 
 	// 4-bit sustain level, but 15 means 31 so effectively 5 bits
 	cache.eg_sustain = op_sustain_level(opoffs);
@@ -799,6 +842,10 @@ void ym2414::generate(output_data *output, uint32_t numsamples)
 {
 	for (uint32_t samp = 0; samp < numsamples; samp++, output++)
 	{
+		// the total levels are cached, so refresh them when a ramp moves one
+		if (m_fm.regs().clock_total_level())
+			m_fm.invalidate_caches();
+
 		// clock the system
 		m_fm.clock(fm_engine::ALL_CHANNELS);
 
