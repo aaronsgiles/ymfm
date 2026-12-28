@@ -208,6 +208,9 @@ public:
 	// master clocking function
 	void clock(uint32_t env_counter, int32_t lfo_raw_pm, bool reverb);
 
+	// return true if the next prepare will key us on
+	bool keyon_pending() const { return m_keyon_live != 0 && m_key_state == 0; }
+
 	// return true if we are far enough down to switch our channel to the reverb rates
 	bool reverb_reached() const { return m_env_state != EG_ATTACK && uint32_t(m_env_attenuation >> m_cache.eg_shift) >= m_regs.op_reverb_level(m_opoffs); }
 
@@ -351,6 +354,7 @@ private:
 	uint32_t m_choffs;                     // channel offset in registers
 	int16_t m_feedback[2];                 // feedback memory for operator 1
 	mutable int16_t m_feedback_in;         // next input value for op 1 feedback (set in output)
+	uint8_t m_reverb;                      // reverb rates in use: operators 1+2 (bit 0), 3+4 (bit 1); OPZ only
 	std::array<fm_operator<RegisterType> *, 4> m_op; // up to 4 operators
 	RegisterType &m_regs;                  // direct reference to registers
 	fm_engine_base<RegisterType> &m_owner; // reference to the owning engine

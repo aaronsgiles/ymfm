@@ -803,6 +803,7 @@ fm_channel<RegisterType>::fm_channel(fm_engine_base<RegisterType> &owner, uint32
 	m_choffs(choffs),
 	m_feedback{ 0, 0 },
 	m_feedback_in(0),
+	m_reverb(0),
 	m_op{ nullptr, nullptr, nullptr, nullptr },
 	m_regs(owner.regs()),
 	m_owner(owner)
@@ -820,6 +821,7 @@ void fm_channel<RegisterType>::reset()
 	// reset our data
 	m_feedback[0] = m_feedback[1] = 0;
 	m_feedback_in = 0;
+	m_reverb = 0;
 }
 
 
@@ -833,6 +835,8 @@ void fm_channel<RegisterType>::save_restore(ymfm_saved_state &state)
 	state.save_restore(m_feedback[0]);
 	state.save_restore(m_feedback[1]);
 	state.save_restore(m_feedback_in);
+	if (RegisterType::EG_HAS_CHANNEL_REVERB)
+		state.save_restore(m_reverb);
 }
 
 
@@ -866,8 +870,13 @@ bool fm_channel<RegisterType>::prepare()
 	// prepare all operators and determine if they are active
 	for (uint32_t opnum = 0; opnum < m_op.size(); opnum++)
 		if (m_op[opnum] != nullptr)
+		{
+			// a key on ends the reverb for its half of the channel
+			if (RegisterType::EG_HAS_CHANNEL_REVERB && m_op[opnum]->keyon_pending())
+				m_reverb &= ~(1 << (opnum >> 1));
 			if (m_op[opnum]->prepare())
 				active_mask |= 1 << opnum;
+		}
 
 	return (active_mask != 0);
 }
@@ -885,12 +894,13 @@ void fm_channel<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
 	m_feedback[1] = m_feedback_in;
 
 	// on the OPZ, all operators switch to their reverb rates once operator 4 is
-	// far enough down
-	bool reverb = RegisterType::EG_HAS_CHANNEL_REVERB && m_op[3]->reverb_reached();
+	// far enough down, and stay there until a key on, even if its level rises
+	if (RegisterType::EG_HAS_CHANNEL_REVERB && m_op[3]->reverb_reached())
+		m_reverb = 3;
 
 	for (uint32_t opnum = 0; opnum < m_op.size(); opnum++)
 		if (m_op[opnum] != nullptr)
-			m_op[opnum]->clock(env_counter, lfo_raw_pm, reverb);
+			m_op[opnum]->clock(env_counter, lfo_raw_pm, bitfield(m_reverb, opnum >> 1) != 0);
 
 /*
 useful temporary code for envelope debugging

@@ -62,8 +62,9 @@
 //
 // Second, each operator has a "reverb" rate, which replaces its decay,
 // sustain and release rates once the envelope of operator 4 has gone down
-// to -12dB or -18dB (selectable). A slow rate produces a sort of faux
-// reverb effect.
+// to -12dB or -18dB (selectable). It stays in use until a key on of operator
+// 1 or 2 (for these two), or of operator 3 or 4 (for the others). A slow rate
+// produces a sort of faux reverb effect.
 //
 // The envelope generator also supports a 2-bit shift value, which can be
 // used to reduce the effect of the envelope attenuation.
