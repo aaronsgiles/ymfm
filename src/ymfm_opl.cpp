@@ -439,6 +439,7 @@ std::string opl_registers_base<Revision>::log_keyon(uint32_t choffs, uint32_t op
 //-------------------------------------------------
 
 opll_registers::opll_registers() :
+	m_opll2(false),
 	m_lfo_am_counter(0),
 	m_lfo_pm_counter(0),
 	m_noise_lfsr(1),
@@ -2206,6 +2207,22 @@ uint8_t const ym2413::s_default_instruments[] =
 	0x01, 0x01, 0x00, 0x00, 0xC8, 0xD8, 0xA7, 0x48, //rhythm 2
 	0x05, 0x01, 0x00, 0x00, 0xF8, 0xAA, 0x59, 0x55  //rhythm 3
 };
+
+
+
+//*********************************************************
+//  YM2420
+//*********************************************************
+
+//-------------------------------------------------
+//  ym2420 - constructor
+//-------------------------------------------------
+
+ym2420::ym2420(ymfm_interface &intf, uint8_t const *instrument_data) :
+	ym2413(intf, instrument_data)
+{
+	m_fm.regs().set_opll2(true);
+}
 
 
 
