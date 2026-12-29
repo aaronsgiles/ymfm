@@ -350,19 +350,17 @@ static uint32_t opl_compute_phase_step(uint32_t block_freq, uint32_t multiple, i
 	// OPL phase calculation has no detuning, but uses FNUMs like
 	// the OPN version, and computes PM a bit differently
 
-	// extract frequency number as a 12-bit fraction
-	uint32_t fnum = bitfield(block_freq, 0, 10) << 2;
+	// extract frequency number
+	uint32_t fnum = bitfield(block_freq, 0, 10);
 
 	// apply the phase adjustment based on the upper 3 bits
-	// of FNUM and the PM depth parameters
-	fnum += (lfo_raw_pm * bitfield(block_freq, 7, 3)) >> 1;
-
-	// keep fnum to 12 bits
-	fnum &= 0xfff;
+	// of FNUM and the PM depth parameters; the chip drops the
+	// fraction in both directions, and the sum can exceed 10 bits
+	fnum += lfo_raw_pm * int32_t(bitfield(block_freq, 7, 3)) / 8;
 
 	// apply block shift to compute phase step
 	uint32_t block = bitfield(block_freq, 10, 3);
-	uint32_t phase_step = (fnum << block) >> 2;
+	uint32_t phase_step = fnum << block;
 
 	// apply frequency multiplier (which is cached as an x.1 value)
 	return (phase_step * multiple) >> 1;
