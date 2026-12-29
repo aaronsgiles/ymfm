@@ -50,6 +50,7 @@ namespace ymfm
 //
 //      System-wide registers:
 //           01 xxxxxx-x Test register
+//              ----x--- Hold all phases in reset
 //              ------x- LFO reset
 //           08 -x------ Key on/off operator 4
 //              --x----- Key on/off operator 3
@@ -174,6 +175,7 @@ public:
 
 	// system-wide registers
 	uint32_t test() const                            { return byte(0x01, 0, 8); }
+	uint32_t phase_reset() const                     { return bitfield(test(), 3); }
 	uint32_t lfo_reset() const                       { return byte(0x01, 1, 1); }
 	uint32_t noise_frequency() const                 { return byte(0x0f, 0, 5) ^ 0x1f; }
 	uint32_t noise_enable() const                    { return byte(0x0f, 7, 1); }

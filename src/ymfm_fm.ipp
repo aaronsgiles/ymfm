@@ -757,6 +757,11 @@ void fm_operator<RegisterType>::clock_phase(int32_t lfo_raw_pm)
 	if (phase_step == opdata_cache::PHASE_STEP_DYNAMIC)
 		phase_step = m_regs.compute_phase_step(m_choffs, m_opoffs, m_cache, lfo_raw_pm);
 
+	// a test bit holds every phase in reset; like a key on, the reset comes
+	// before the step is added, and the envelope keeps running
+	if (m_regs.phase_reset())
+		m_phase = 0;
+
 	// finally apply the step to the current phase value
 	m_phase += phase_step;
 }
