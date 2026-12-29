@@ -222,7 +222,7 @@ public:
 	// simple getters for debugging
 	envelope_state debug_eg_state() const { return m_env_state; }
 	uint16_t debug_eg_attenuation() const { return m_env_attenuation; }
-	uint8_t debug_ssg_inverted() const { return m_ssg_inverted; }
+	uint8_t debug_ssg_inverted() const { return ssg_inverted(); }
 	opdata_cache &debug_cache() { return m_cache; }
 
 private:
@@ -241,13 +241,23 @@ private:
 	// return effective attenuation of the envelope
 	uint32_t envelope_attenuation(uint32_t am_offset) const;
 
+	// SSG-EG inversion of the output: the direction XOR the inverted start bit
+	// of the current mode, while the key is on
+	uint8_t ssg_inverted() const { return uint8_t(m_key_state & ssg_inverted_ignoring_key()); }
+	uint8_t ssg_inverted_ignoring_key() const
+	{
+		if (!m_regs.op_ssg_eg_enable(m_opoffs))
+			return 0;
+		return uint8_t(m_ssg_direction ^ bitfield(m_regs.op_ssg_eg_mode(m_opoffs), 2));
+	}
+
 	// internal state
 	uint32_t m_choffs;                     // channel offset in registers
 	uint32_t m_opoffs;                     // operator offset in registers
 	uint32_t m_phase;                      // current phase value (10.10 format)
 	uint16_t m_env_attenuation;            // computed envelope attenuation (4.6 format)
 	envelope_state m_env_state;            // current envelope state
-	uint8_t m_ssg_inverted;                // non-zero if the output should be inverted (bit 0)
+	uint8_t m_ssg_direction;               // SSG-EG direction, flipped by the alternating modes (bit 0)
 	uint8_t m_key_state;                   // current key state: on or off (bit 0)
 	uint8_t m_keyon_live;                  // live key on state (bit 0 = direct, bit 1 = rhythm, bit 2 = CSM)
 	opdata_cache m_cache;                  // cached values for performance
