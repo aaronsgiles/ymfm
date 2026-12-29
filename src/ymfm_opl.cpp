@@ -1164,9 +1164,11 @@ void y8950::write_data(uint8_t data)
 		case 0x0c:
 			m_adpcm_address_raw[m_address - 0x09] = data;
 
-			// in 64Kbit mode, update the addresses after each write
+			// in 64Kbit mode, update the addresses after each write; else just pass through
 			if (adpcm_b_64kbit_mode())
 				adpcm_b_rewrite_addresses();
+			else
+				m_adpcm_b.write(m_address - 0x07, data);
 			break;
 
 		case 0x07:  // remaining ADPCM-B registers
