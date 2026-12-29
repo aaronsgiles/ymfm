@@ -1350,7 +1350,7 @@ void fm_engine_base<RegisterType>::output(output_data &output, uint32_t rshift, 
 		constexpr uint32_t ch8 = (CHANNELS > 8) ? 8 : 0;
 		uint32_t op13phase = m_channel[ch7]->op_phase(0);
 		uint32_t op17phase = m_channel[ch8]->op_phase(1);
-		uint32_t phase_select = (bitfield(op13phase, 2) ^ bitfield(op13phase, 7)) | bitfield(op13phase, 3) | (bitfield(op17phase, 5) ^ bitfield(op17phase, 3));
+		uint32_t phase_select = (bitfield(op13phase, 2) ^ bitfield(op13phase, 7)) | (bitfield(op13phase, 3) ^ bitfield(op17phase, 5)) | (bitfield(op17phase, 5) ^ bitfield(op17phase, 3));
 
 		// sum over all the desired channels
 		for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
