@@ -133,6 +133,7 @@ public:
 	// per-operator register defaults
 	uint32_t op_ssg_eg_enable(uint32_t opoffs) const { return 0; } // OPN(A) only
 	uint32_t op_ssg_eg_mode(uint32_t opoffs) const   { return 0; } // OPN(A) only
+	uint32_t op_phase_sync(uint32_t opoffs) const    { return 0; } // OPLL only
 
 protected:
 	// helper to encode four operator numbers into a 32-bit value in the
@@ -216,6 +217,12 @@ public:
 	// key state control
 	void keyonoff(uint32_t on, keyon_type type);
 
+	// return true if a key on has started the attack since the last call
+	bool take_attack_started() { bool result = m_attack_started; m_attack_started = false; return result; }
+
+	// reset the phase from outside, for operators with op_phase_sync()
+	void reset_phase() { m_phase = 0; }
+
 	// return a reference to our registers
 	RegisterType &regs() const { return m_regs; }
 
@@ -250,6 +257,7 @@ private:
 	uint8_t m_ssg_inverted;                // non-zero if the output should be inverted (bit 0)
 	uint8_t m_key_state;                   // current key state: on or off (bit 0)
 	uint8_t m_keyon_live;                  // live key on state (bit 0 = direct, bit 1 = rhythm, bit 2 = CSM)
+	bool m_attack_started;                 // attack started by a key on (used within the sample, so not saved)
 	opdata_cache m_cache;                  // cached values for performance
 	RegisterType &m_regs;                  // direct reference to registers
 	fm_engine_base<RegisterType> &m_owner; // reference to the owning engine
