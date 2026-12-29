@@ -1158,7 +1158,7 @@ void fm_channel<RegisterType>::output_rhythm_ch8(uint32_t phase_select, output_d
 
 	// Top Cymbal: this uses the envelope from operator 17 (channel 8),
 	// and the operator 13/17 phase select to compute the phase
-	uint32_t phase = 0x100 | (phase_select << 9);
+	uint32_t phase = RegisterType::CYMBAL_PHASE | (phase_select << 9);
 	result += m_op[1]->compute_volume(phase, am_offset) >> rshift;
 	result = clamp(result, -clipmax - 1, clipmax);
 

@@ -132,6 +132,7 @@ public:
 	static constexpr uint32_t CSM_TRIGGER_MASK = ALL_CHANNELS;
 	static constexpr bool DYNAMIC_OPS = IsOpl3Plus;
 	static constexpr bool MODULATOR_DELAY = !IsOpl3Plus;
+	static constexpr uint32_t CYMBAL_PHASE = IsOpl3Plus ? 0x80 : 0x100;
 	static constexpr uint8_t STATUS_TIMERA = 0x40;
 	static constexpr uint8_t STATUS_TIMERB = 0x20;
 	static constexpr uint8_t STATUS_BUSY = 0;
