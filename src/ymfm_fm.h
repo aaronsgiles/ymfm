@@ -316,6 +316,9 @@ public:
 	// return a reference to our registers
 	RegisterType &regs() const { return m_regs; }
 
+	// return the current phase of one of our operators
+	uint32_t op_phase(uint32_t index) const { return m_op[index]->phase(); }
+
 	// simple getters for debugging
 	fm_operator<RegisterType> *debug_operator(uint32_t index) const { return m_op[index]; }
 
