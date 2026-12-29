@@ -377,7 +377,7 @@ fm_operator<RegisterType>::fm_operator(fm_engine_base<RegisterType> &owner, uint
 	m_phase(0),
 	m_env_attenuation(EG_MAX),
 	m_env_state(EG_RELEASE),
-	m_ssg_inverted(false),
+	m_ssg_direction(0),
 	m_key_state(0),
 	m_keyon_live(0),
 	m_regs(owner.regs()),
@@ -397,7 +397,7 @@ void fm_operator<RegisterType>::reset()
 	m_phase = 0;
 	m_env_attenuation = EG_MAX;
 	m_env_state = EG_RELEASE;
-	m_ssg_inverted = 0;
+	m_ssg_direction = 0;
 	m_key_state = 0;
 	m_keyon_live = 0;
 }
@@ -413,7 +413,7 @@ void fm_operator<RegisterType>::save_restore(ymfm_saved_state &state)
 	state.save_restore(m_phase);
 	state.save_restore(m_env_attenuation);
 	state.save_restore(m_env_state);
-	state.save_restore(m_ssg_inverted);
+	state.save_restore(m_ssg_direction);
 	state.save_restore(m_key_state);
 	state.save_restore(m_keyon_live);
 }
@@ -449,7 +449,7 @@ void fm_operator<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
 	if (m_regs.op_ssg_eg_enable(m_opoffs))
 		clock_ssg_eg_state();
 	else
-		m_ssg_inverted = false;
+		m_ssg_direction = 0;
 
 	// clock the envelope if on an envelope cycle; env_counter is a x.2 value
 	if (bitfield(env_counter, 0, 2) == 0)
@@ -540,11 +540,10 @@ void fm_operator<RegisterType>::start_attack(bool is_restart)
 		return;
 	m_env_state = EG_ATTACK;
 
-	// generally not inverted at start, except if SSG-EG is enabled and
-	// one of the inverted modes is specified; leave this alone on a
-	// restart, as it is managed by the clock_ssg_eg_state() code
+	// a key on starts the SSG-EG direction over; leave it alone on a restart,
+	// as it is managed by the clock_ssg_eg_state() code
 	if (RegisterType::EG_HAS_SSG && !is_restart)
-		m_ssg_inverted = m_regs.op_ssg_eg_enable(m_opoffs) & bitfield(m_regs.op_ssg_eg_mode(m_opoffs), 2);
+		m_ssg_direction = 0;
 
 	// reset the phase when we start an attack due to a key on
 	// (but not when due to an SSG-EG restart except in certain cases
@@ -572,11 +571,12 @@ void fm_operator<RegisterType>::start_release()
 	m_env_state = EG_RELEASE;
 
 	// if attenuation if inverted due to SSG-EG, snap the inverted attenuation
-	// as the starting point
-	if (RegisterType::EG_HAS_SSG && m_ssg_inverted)
+	// as the starting point; the key state is already off at this point
+	if (RegisterType::EG_HAS_SSG)
 	{
-		m_env_attenuation = (0x200 - m_env_attenuation) & 0x3ff;
-		m_ssg_inverted = false;
+		if (ssg_inverted_ignoring_key())
+			m_env_attenuation = (0x200 - m_env_attenuation) & 0x3ff;
+		m_ssg_direction = 0;
 	}
 }
 
@@ -637,24 +637,27 @@ void fm_operator<RegisterType>::clock_ssg_eg_state()
 	//    111: inverted run once, hold high
 	uint32_t mode = m_regs.op_ssg_eg_mode(m_opoffs);
 
+	// the alternating modes flip the direction (2/6, even in attack state) or
+	// set it at the end of the run (3/7); the output inversion is worked out
+	// from the direction and the current mode every sample (ssg_inverted()),
+	// so a mode written while the note plays takes effect at once, as in
+	// nukeykt's Nuked-OPN2 and on a real YM2608
+	if (bitfield(mode, 1))
+		m_ssg_direction = bitfield(mode, 0) ? 1 : (m_ssg_direction ^ 1);
+
 	// hold modes (1/3/5/7)
 	if (bitfield(mode, 0))
 	{
-		// set the inverted flag to the end state (0 for modes 1/7, 1 for modes 3/5)
-		m_ssg_inverted = bitfield(mode, 2) ^ bitfield(mode, 1);
-
-		// if holding, force the attenuation to the expected value once we're
-		// past the attack phase
-		if (m_env_state != EG_ATTACK)
-			m_env_attenuation = m_ssg_inverted ? 0x200 : 0x3ff;
+		// modes 1 and 7 end silent; modes 3 and 5 hold the attenuation where
+		// the decay stopped, which can be past 0x200 (and then the inverted
+		// output is silent too), as in Nuked-OPN2 and on a real YM2608
+		if (m_env_state != EG_ATTACK && bitfield(mode, 1) == bitfield(mode, 2))
+			m_env_attenuation = 0x3ff;
 	}
 
 	// continuous modes (0/2/4/6)
 	else
 	{
-		// toggle invert in alternating mode (even in attack state)
-		m_ssg_inverted ^= bitfield(mode, 1);
-
 		// restart attack if in decay/sustain states
 		if (m_env_state == EG_DECAY || m_env_state == EG_SUSTAIN)
 			start_attack(true);
@@ -770,7 +773,7 @@ uint32_t fm_operator<RegisterType>::envelope_attenuation(uint32_t am_offset) con
 	uint32_t result = m_env_attenuation >> m_cache.eg_shift;
 
 	// invert if necessary due to SSG-EG
-	if (RegisterType::EG_HAS_SSG && m_ssg_inverted)
+	if (RegisterType::EG_HAS_SSG && ssg_inverted())
 		result = (0x200 - result) & 0x3ff;
 
 	// add in LFO AM modulation
@@ -1224,9 +1227,9 @@ void fm_engine_base<RegisterType>::reset()
 	// register type-specific initialization
 	m_regs.reset();
 
-	// explicitly write to the mode register since it has side-effects
+	// explicitly apply a mode register reset immediately without bus write delay
 	// QUESTION: old cores initialize this to 0x30 -- who is right?
-	write(RegisterType::REG_MODE, 0);
+	m_intf.ymfm_sync_mode_write(0);
 
 	// reset the channels
 	for (auto &chan : m_channel)
@@ -1290,15 +1293,24 @@ uint32_t fm_engine_base<RegisterType>::clock(uint32_t chanmask)
 		if (RegisterType::DYNAMIC_OPS)
 			assign_operators();
 
-		// call each channel to prepare
+		// call each channel to prepare; a CSM key on lasts one sample, so
+		// the channels it keys on now are prepared again on the next clock
+		// to key them off (found from the operators' key on state, so a
+		// restored state keys them off as well)
+		uint32_t csm_keyoff = 0;
 		m_active_channels = 0;
 		for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
 			if (bitfield(chanmask, chnum))
+			{
+				if (m_channel[chnum]->csm_keyon_live())
+					csm_keyoff |= 1 << chnum;
 				if (m_channel[chnum]->prepare())
 					m_active_channels |= 1 << chnum;
+			}
 
 		// reset the modified channels and prepare count
-		m_modified_channels = m_prepare_count = 0;
+		m_modified_channels = csm_keyoff;
+		m_prepare_count = 0;
 	}
 
 	// if the envelope clock divider is 1, just increment by 4;
@@ -1408,7 +1420,10 @@ void fm_engine_base<RegisterType>::write(uint16_t regnum, uint8_t data)
 	// schedule these writes to ensure ordering with timers
 	if (regnum == RegisterType::REG_MODE)
 	{
-		m_intf.ymfm_sync_mode_write(data);
+		if (RegisterType::MODE_WRITE_DELAY != 0)
+			m_intf.ymfm_sync_mode_write_delayed(data, uint32_t(RegisterType::MODE_WRITE_DELAY));
+		else
+			m_intf.ymfm_sync_mode_write(data);
 		return;
 	}
 
