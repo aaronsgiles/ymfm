@@ -566,9 +566,7 @@ public:
 	uint32_t sample_rate(uint32_t input_clock) const { return m_fm.sample_rate(input_clock); }
 	void invalidate_caches() { m_fm.invalidate_caches(); }
 
-	// the ROM/RAM bit of the ADPCM-B memory (bit 0 of $08); the accesses go
-	// out as ACCESS_ADPCM_B either way, so a host that keeps a ROM apart from
-	// the RAM checks this from ymfm_external_read() and ymfm_external_write()
+	// the ROM/RAM bit of the ADPCM-B memory
 	uint32_t adpcm_b_rom_ram() const { return m_adpcm_b.regs().rom_ram(); }
 
 	// read access
@@ -586,13 +584,26 @@ public:
 
 protected:
 	// pass the ADPCM-B start and stop addresses on to the engine
-	void write_adpcm_b_addresses();
+	void adpcm_b_rewrite_addresses();
+
+	// true if we are in 64KBit mode (bit 1 of $08 set, bit 0 clear)
+	bool adpcm_b_64kbit_mode() const { return (m_adpcm_memconfig == 0x02); }
+
+	// in 64KBit mode, RAS A8 and CAS A8 (bits 3 and 12 of the address) are not used:
+	// on a real Y8950 CAS steps each time RAS A0-A7 wraps, so the DRAM sees one
+	// address after another; the engine counts in those addresses, with the two
+	// bits taken out. The step from CAS A7 to the bank bits is taken to work the
+	// same way (not measured)
+	uint32_t adpcm_b_64kbit_address(uint32_t address)
+	{
+		return bitfield(address, 0, 3) | (bitfield(address, 4, 8) << 3) | (bitfield(address, 13, 3) << 11);
+	}
 
 	// internal state
 	uint8_t m_address;               // address register
 	uint8_t m_io_ddr;                // data direction register for I/O
-	uint8_t m_adpcm_memory;          // bits 1-0 of $08: 64K, ROM
-	uint8_t m_adpcm_addresses[4];    // $09-$0C: start and stop addresses as written
+	uint8_t m_adpcm_memconfig;       // bits 1-0 of $08: 64K, ROM
+	uint8_t m_adpcm_address_raw[4];  // raw ADPCM address values
 	fm_engine m_fm;                  // core FM engine
 	adpcm_b_engine m_adpcm_b;        // ADPCM-B engine
 };
