@@ -52,6 +52,7 @@ namespace ymfm
 //
 //      System-wide registers:
 //           01 xxxxxxxx Test register
+//              -----x-- Hold all phases in reset
 //              --x----- Enable OPL compatibility mode [OPL2 only] (0 = enable)
 //           02 xxxxxxxx Timer A value (4 * OPN)
 //           03 xxxxxxxx Timer B value
@@ -132,6 +133,7 @@ public:
 	static constexpr uint32_t CSM_TRIGGER_MASK = ALL_CHANNELS;
 	static constexpr bool DYNAMIC_OPS = IsOpl3Plus;
 	static constexpr bool MODULATOR_DELAY = !IsOpl3Plus;
+	static constexpr uint32_t CYMBAL_PHASE = IsOpl3Plus ? 0x80 : 0x100;
 	static constexpr uint8_t STATUS_TIMERA = 0x40;
 	static constexpr uint8_t STATUS_TIMERB = 0x20;
 	static constexpr uint8_t STATUS_BUSY = 0;
@@ -200,6 +202,7 @@ public:
 
 	// system-wide registers
 	uint32_t test() const                            { return byte(0x01, 0, 8); }
+	uint32_t phase_reset() const                     { return bitfield(test(), 2); }
 	uint32_t waveform_enable() const                 { return IsOpl2 ? byte(0x01, 5, 1) : (IsOpl3Plus ? 1 : 0); }
 	uint32_t timer_a_value() const                   { return byte(0x02, 0, 8) * 4; } // 8->10 bits
 	uint32_t timer_b_value() const                   { return byte(0x03, 0, 8); }
@@ -293,6 +296,7 @@ using opl4_registers = opl_registers_base<4>;
 //              ------x- Top cymbal key on
 //              -------x High hat key on
 //           0F xxxxxxxx Test register
+//              -----x-- Hold all phases in reset
 //
 //     Per-channel registers (channel in address bits 0-3)
 //        10-18 xxxxxxxx F-number (low 8 bits)
@@ -425,6 +429,7 @@ public:
 	uint32_t rhythm_enable() const                   { return byte(0x0e, 5, 1); }
 	uint32_t rhythm_keyon() const                    { return byte(0x0e, 4, 0); }
 	uint32_t test() const                            { return byte(0x0f, 0, 8); }
+	uint32_t phase_reset() const                     { return bitfield(test(), 2); }
 	uint32_t waveform_enable() const                 { return 1; }
 	uint32_t timer_a_value() const                   { return 0; }
 	uint32_t timer_b_value() const                   { return 0; }
@@ -577,6 +582,9 @@ public:
 	uint32_t sample_rate(uint32_t input_clock) const { return m_fm.sample_rate(input_clock); }
 	void invalidate_caches() { m_fm.invalidate_caches(); }
 
+	// the ROM/RAM bit of the ADPCM-B memory
+	uint32_t adpcm_b_rom_ram() const { return m_adpcm_b.regs().rom_ram(); }
+
 	// read access
 	uint8_t read_status();
 	uint8_t read_data();
@@ -591,9 +599,27 @@ public:
 	void generate(output_data *output, uint32_t numsamples = 1);
 
 protected:
+	// pass the ADPCM-B start and stop addresses on to the engine
+	void adpcm_b_rewrite_addresses();
+
+	// true if we are in 64KBit mode (bit 1 of $08 set, bit 0 clear)
+	bool adpcm_b_64kbit_mode() const { return (m_adpcm_memconfig == 0x02); }
+
+	// in 64KBit mode, RAS A8 and CAS A8 (bits 3 and 12 of the address) are not used:
+	// on a real Y8950 CAS steps each time RAS A0-A7 wraps, so the DRAM sees one
+	// address after another; the engine counts in those addresses, with the two
+	// bits taken out. The step from CAS A7 to the bank bits is taken to work the
+	// same way (not measured)
+	uint32_t adpcm_b_64kbit_address(uint32_t address)
+	{
+		return bitfield(address, 0, 3) | (bitfield(address, 4, 8) << 3) | (bitfield(address, 13, 3) << 11);
+	}
+
 	// internal state
 	uint8_t m_address;               // address register
 	uint8_t m_io_ddr;                // data direction register for I/O
+	uint8_t m_adpcm_memconfig;       // bits 1-0 of $08: 64K, ROM
+	uint8_t m_adpcm_address_raw[4];  // raw ADPCM address values
 	fm_engine m_fm;                  // core FM engine
 	adpcm_b_engine m_adpcm_b;        // ADPCM-B engine
 };
@@ -700,8 +726,8 @@ class ymf289b
 
 public:
 	using fm_engine = fm_engine_base<opl3_registers>;
-	using output_data = fm_engine::output_data;
 	static constexpr uint32_t OUTPUTS = 2;
+	using output_data = ymfm_output<OUTPUTS>;
 
 	// constructor
 	ymf289b(ymfm_interface &intf);
