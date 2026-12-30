@@ -50,6 +50,7 @@ namespace ymfm
 //
 //      System-wide registers:
 //           01 xxxxxx-x Test register
+//              ----x--- Hold all phases in reset
 //              ------x- LFO reset
 //           08 -x------ Key on/off operator 4
 //              --x----- Key on/off operator 3
@@ -123,6 +124,7 @@ public:
 	static constexpr uint32_t REGISTERS = 0x100;
 	static constexpr uint32_t DEFAULT_PRESCALE = 2;
 	static constexpr uint32_t EG_CLOCK_DIVIDER = 3;
+	static constexpr uint32_t MODE_WRITE_DELAY = 8; // ~8 master clocks for write synchronizer and IRQ clear propagation
 	static constexpr uint32_t CSM_TRIGGER_MASK = ALL_CHANNELS;
 	static constexpr uint32_t REG_MODE = 0x14;
 	static constexpr uint8_t STATUS_TIMERA = 0x01;
@@ -186,6 +188,7 @@ public:
 
 	// system-wide registers
 	uint32_t test() const                            { return byte(m_opp ? 0x09 : 0x01, 0, 8); }
+	uint32_t phase_reset() const                     { return bitfield(test(), 3); }
 	uint32_t lfo_reset() const                       { return bitfield(test(), 1); }
 	uint32_t register_fill() const                   { return m_opp ? bitfield(test(), 4) : 0; } // OPP only
 	uint32_t noise_frequency() const                 { return byte(0x0f, 0, 5) ^ 0x1f; }

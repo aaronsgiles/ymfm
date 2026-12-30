@@ -350,19 +350,17 @@ static uint32_t opl_compute_phase_step(uint32_t block_freq, uint32_t multiple, i
 	// OPL phase calculation has no detuning, but uses FNUMs like
 	// the OPN version, and computes PM a bit differently
 
-	// extract frequency number as a 12-bit fraction
-	uint32_t fnum = bitfield(block_freq, 0, 10) << 2;
+	// extract frequency number
+	uint32_t fnum = bitfield(block_freq, 0, 10);
 
 	// apply the phase adjustment based on the upper 3 bits
-	// of FNUM and the PM depth parameters
-	fnum += (lfo_raw_pm * bitfield(block_freq, 7, 3)) >> 1;
-
-	// keep fnum to 12 bits
-	fnum &= 0xfff;
+	// of FNUM and the PM depth parameters; the chip drops the
+	// fraction in both directions, and the sum can exceed 10 bits
+	fnum += lfo_raw_pm * int32_t(bitfield(block_freq, 7, 3)) / 8;
 
 	// apply block shift to compute phase step
 	uint32_t block = bitfield(block_freq, 10, 3);
-	uint32_t phase_step = (fnum << block) >> 2;
+	uint32_t phase_step = fnum << block;
 
 	// apply frequency multiplier (which is cached as an x.1 value)
 	return (phase_step * multiple) >> 1;
@@ -989,6 +987,8 @@ void ym3526::generate(output_data *output, uint32_t numsamples)
 y8950::y8950(ymfm_interface &intf) :
 	m_address(0),
 	m_io_ddr(0),
+	m_adpcm_memconfig(0),
+	m_adpcm_address_raw{ 0, 0, 0, 0 },
 	m_fm(intf),
 	m_adpcm_b(intf)
 {
@@ -1004,6 +1004,8 @@ void y8950::reset()
 	// reset the engines
 	m_fm.reset();
 	m_adpcm_b.reset();
+	m_adpcm_memconfig = 0;
+	std::fill_n(&m_adpcm_address_raw[0], 4, 0);
 }
 
 
@@ -1015,6 +1017,8 @@ void y8950::save_restore(ymfm_saved_state &state)
 {
 	state.save_restore(m_address);
 	state.save_restore(m_io_ddr);
+	state.save_restore(m_adpcm_memconfig);
+	state.save_restore(m_adpcm_address_raw);
 	m_fm.save_restore(state);
 	m_adpcm_b.save_restore(state);
 }
@@ -1137,15 +1141,35 @@ void y8950::write_data(uint8_t data)
 			break;
 
 		case 0x08:  // split FM/ADPCM-B
-			m_adpcm_b.write(m_address - 0x07, (data & 0x0f) | 0x80);
 			m_fm.write(m_address, data & 0xc0);
+
+			// bit 1 picks 64Kbit instead of 256Kbit DRAM; the Y8950 has no 8-bit
+			// DRAM access, so it is kept from the 8-bit DRAM bit of the ADPCM-B
+			// engine (Y8950 Application Manual 3-1-7, 3-1-8)
+			m_adpcm_b.write(m_address - 0x07, (data & 0x0d) | 0x80);
+
+			// if changing modes, update the addresses to account for 64Kbit vs 256Kbit
+			if ((m_adpcm_memconfig ^ data) & 0x03)
+			{
+				m_adpcm_memconfig = data & 0x03;
+				adpcm_b_rewrite_addresses();
+			}
 			break;
 
-		case 0x07:  // ADPCM-B registers
-		case 0x09:
+		case 0x09:  // ADPCM-B start and stop addresses
 		case 0x0a:
 		case 0x0b:
 		case 0x0c:
+			m_adpcm_address_raw[m_address - 0x09] = data;
+
+			// in 64Kbit mode, update the addresses after each write; else just pass through
+			if (adpcm_b_64kbit_mode())
+				adpcm_b_rewrite_addresses();
+			else
+				m_adpcm_b.write(m_address - 0x07, data);
+			break;
+
+		case 0x07:  // remaining ADPCM-B registers
 		case 0x0d:
 		case 0x0e:
 		case 0x0f:
@@ -1190,6 +1214,27 @@ void y8950::write(uint32_t offset, uint8_t data)
 			write_data(data);
 			break;
 	}
+}
+
+
+//-------------------------------------------------
+//  adpcm_b_rewrite_addresses - rewrite the start
+//  and stop addresses for the ADPCM-B engine
+//-------------------------------------------------
+
+void y8950::adpcm_b_rewrite_addresses()
+{
+	uint32_t start = m_adpcm_address_raw[0] | (m_adpcm_address_raw[1] << 8);
+	if (adpcm_b_64kbit_mode())
+		start = adpcm_b_64kbit_address(start);
+	m_adpcm_b.write(0x02, uint8_t(start));
+	m_adpcm_b.write(0x03, uint8_t(start >> 8));
+
+	uint32_t stop = m_adpcm_address_raw[2] | (m_adpcm_address_raw[3] << 8);
+	if (adpcm_b_64kbit_mode())
+		stop = adpcm_b_64kbit_address(stop);
+	m_adpcm_b.write(0x04, uint8_t(stop));
+	m_adpcm_b.write(0x05, uint8_t(stop >> 8));
 }
 
 
