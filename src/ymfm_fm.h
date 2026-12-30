@@ -218,7 +218,7 @@ public:
 	void keyonoff(uint32_t on, keyon_type type);
 
 	// return true if a key on has started the attack since the last call
-	bool take_attack_started() { bool result = m_attack_started; m_attack_started = false; return result; }
+	bool take_attack_started() { return std::exchange(m_attack_started, false); }
 
 	// reset the phase from outside, for operators with op_phase_sync()
 	void reset_phase() { m_phase = 0; }
