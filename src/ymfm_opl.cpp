@@ -358,12 +358,14 @@ static uint32_t opl_compute_phase_step(uint32_t block_freq, uint32_t multiple, i
 	// fraction in both directions, and the sum can exceed 10 bits
 	fnum += lfo_raw_pm * int32_t(bitfield(block_freq, 7, 3)) / 8;
 
-	// apply block shift to compute phase step
+	// apply block shift to compute phase step; the chip's phase has one
+	// fractional bit less than ours, so the lowest bit is lost both here
+	// and after the multiplier
 	uint32_t block = bitfield(block_freq, 10, 3);
-	uint32_t phase_step = fnum << block;
+	uint32_t phase_step = (fnum << block) >> 1;
 
 	// apply frequency multiplier (which is cached as an x.1 value)
-	return (phase_step * multiple) >> 1;
+	return ((phase_step * multiple) >> 1) << 1;
 }
 
 template<int Revision>
