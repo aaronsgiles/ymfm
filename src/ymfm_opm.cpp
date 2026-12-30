@@ -253,9 +253,17 @@ uint32_t opm_registers::lfo_am_offset(uint32_t choffs) const
 }
 
 
-// coarse detune (DT2) deltas; table uses cents value from manual, converted
-// into 1/64ths
-static constexpr int16_t s_detune2_delta[4] = { 0, (600*64+50)/100, (781*64+50)/100, (950*64+50)/100 };
+//-------------------------------------------------
+//  opm_detune2_delta - return the coarse detune
+//  (DT2) delta, in 1/64ths of a semitone
+//-------------------------------------------------
+
+static int32_t opm_detune2_delta(uint32_t detune2)
+{
+	// table uses cents value from manual, converted into 1/64ths
+	static const int16_t s_detune2_delta[4] = { 0, (600*64+50)/100, (781*64+50)/100, (950*64+50)/100 };
+	return s_detune2_delta[detune2];
+}
 
 
 //-------------------------------------------------
@@ -282,7 +290,7 @@ void opm_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 	//
 	// QUESTION: Nuked-OPM takes the keycode after the LFO PM is added as
 	// well; is that audible?
-	uint32_t eff_freq = block_freq - (bitfield(block_freq, 8, 5) << 6) + s_detune2_delta[op_detune2(opoffs)];
+	uint32_t eff_freq = block_freq - (bitfield(block_freq, 8, 5) << 6) + opm_detune2_delta(op_detune2(opoffs));
 	uint32_t keycode = std::min<uint32_t>(eff_freq / 192, 31);
 
 	// detune adjustment
@@ -327,7 +335,7 @@ uint32_t opm_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, opd
 	// and the use of key codes (not to be confused with keycode)
 
 	// start with coarse detune delta
-	int32_t delta = s_detune2_delta[op_detune2(opoffs)];
+	int32_t delta = opm_detune2_delta(op_detune2(opoffs));
 
 	// add in the PM delta
 	uint32_t pm_sensitivity = ch_lfo_pm_sens(choffs);
