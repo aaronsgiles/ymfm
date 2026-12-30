@@ -1501,7 +1501,7 @@ void fm_engine_base<RegisterType>::update_timer(uint32_t tnum, uint32_t enable, 
 	if (enable && !m_timer_running[tnum])
 	{
 		// period comes from the registers, and is different for each
-		uint32_t period = (tnum == 0) ? (1024 - m_regs.timer_a_value()) : 16 * (256 - m_regs.timer_b_value());
+		uint32_t period = (tnum == 0) ? (1024 - m_regs.timer_a_value()) : m_regs.timer_b_prescale() * (256 - m_regs.timer_b_value());
 
 		// caller can also specify a delta to account for other effects
 		period += delta_clocks;
@@ -1611,9 +1611,9 @@ void fm_engine_base<RegisterType>::engine_mode_write(uint8_t data)
 		set_reset_status(0, reset_mask);
 
 		// load timers; note that timer B gets a small negative adjustment because
-		// the *16 multiplier is free-running, so the first tick of the clock
+		// the prescaler is free-running, so the first tick of the clock
 		// is a bit shorter
-		update_timer(1, m_regs.load_timer_b(), -(m_total_clocks & 15));
+		update_timer(1, m_regs.load_timer_b(), -int32_t(m_total_clocks & (m_regs.timer_b_prescale() - 1)));
 		update_timer(0, m_regs.load_timer_a(), 0);
 	}
 }
