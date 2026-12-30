@@ -522,7 +522,7 @@ bool opll_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint
 		return false;
 
 	// there are only 9 channels, but the chip also responds to the remaining
-	// addresses of each group: 9-F reach channels 0-6
+	// addresses of each group, modulo 9: $19 acts as $10, up to $1F as $16
 	if (index >= 0x10 && bitfield(index, 0, 4) >= CHANNELS)
 		index -= CHANNELS;
 
