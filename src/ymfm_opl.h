@@ -283,7 +283,7 @@ using opl4_registers = opl_registers_base<4>;
 
 
 
-// ======================> opll_registers
+// ======================> opll_registers_base
 
 //
 // OPLL register map:
@@ -337,7 +337,8 @@ using opl4_registers = opl_registers_base<4>;
 //              ----xxxx F-number (low 4 bits)
 //
 
-class opll_registers : public fm_registers_base
+template<bool IsOpll2>
+class opll_registers_base : public fm_registers_base
 {
 public:
 	static constexpr uint32_t OUTPUTS = 2;
@@ -362,10 +363,7 @@ public:
 	static constexpr uint32_t INSTDATA_SIZE = 0x90;
 
 	// constructor
-	opll_registers();
-
-	// select between the YM2413 and the YM2420 register set
-	void set_opll2(bool opll2) { m_opll2 = opll2; }
+	opll_registers_base();
 
 	// reset to initial state
 	void reset();
@@ -444,7 +442,7 @@ public:
 	uint32_t csm() const                             { return 0; }
 
 	// per-channel registers
-	uint32_t ch_block_freq(uint32_t choffs) const    { return m_opll2 ? word(0x10, 0, 8, 0x20, 0, 4, choffs) : word(0x20, 0, 4, 0x10, 0, 8, choffs); }
+	uint32_t ch_block_freq(uint32_t choffs) const    { return IsOpll2 ? word(0x10, 0, 8, 0x20, 0, 4, choffs) : word(0x20, 0, 4, 0x10, 0, 8, choffs); }
 	uint32_t ch_sustain(uint32_t choffs) const       { return byte(0x20, 5, 1, choffs); }
 	uint32_t ch_total_level(uint32_t choffs) const   { return instchbyte(0x02, 0, 6, choffs); }
 	uint32_t ch_feedback(uint32_t choffs) const      { return instchbyte(0x03, 0, 3, choffs); }
@@ -494,7 +492,6 @@ private:
 	}
 
 	// internal state
-	bool m_opll2;                         // true for the YM2420 register set
 	uint16_t m_lfo_am_counter;            // LFO AM counter
 	uint16_t m_lfo_pm_counter;            // LFO PM counter
 	uint32_t m_noise_lfsr;                // noise LFSR state
@@ -506,8 +503,12 @@ private:
 	uint16_t m_waveform[WAVEFORMS][WAVEFORM_LENGTH]; // waveforms
 };
 
+using opll_registers = opll_registers_base<false>;
+using opll2_registers = opll_registers_base<true>;
+
 // the OPLL's 7-bit envelope is started and clocked by its own code (ymfm_opl.cpp)
 template<> void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter);
+template<> void fm_operator<opll2_registers>::clock_envelope(uint32_t env_counter);
 
 
 
@@ -841,11 +842,12 @@ protected:
 
 // ======================> opll_base
 
+template<class RegisterType>
 class opll_base
 {
 public:
-	using fm_engine = fm_engine_base<opll_registers>;
-	using output_data = fm_engine::output_data;
+	using fm_engine = fm_engine_base<RegisterType>;
+	using output_data = typename fm_engine::output_data;
 	static constexpr uint32_t OUTPUTS = fm_engine::OUTPUTS;
 
 	// constructor
@@ -885,8 +887,10 @@ protected:
 
 // ======================> ym2413
 
-class ym2413 : public opll_base
+class ym2413 : public opll_base<opll_registers>
 {
+	friend class ym2420; // same default instruments
+
 public:
 	// constructor
 	ym2413(ymfm_interface &intf, uint8_t const *instrument_data = nullptr);
@@ -901,7 +905,7 @@ private:
 
 // the only known difference between the YM2420 and the YM2413 is how the block
 // and the F-number are laid out in registers 10-18 and 20-28
-class ym2420 : public ym2413
+class ym2420 : public opll_base<opll2_registers>
 {
 public:
 	// constructor
@@ -911,7 +915,7 @@ public:
 
 // ======================> ym2413
 
-class ym2423 : public opll_base
+class ym2423 : public opll_base<opll_registers>
 {
 public:
 	// constructor
@@ -925,7 +929,7 @@ private:
 
 // ======================> ymf281
 
-class ymf281 : public opll_base
+class ymf281 : public opll_base<opll_registers>
 {
 public:
 	// constructor
@@ -939,7 +943,7 @@ private:
 
 // ======================> ds1001
 
-class ds1001 : public opll_base
+class ds1001 : public opll_base<opll_registers>
 {
 public:
 	// constructor

@@ -433,11 +433,11 @@ std::string opl_registers_base<Revision>::log_keyon(uint32_t choffs, uint32_t op
 //*********************************************************
 
 //-------------------------------------------------
-//  opll_registers - constructor
+//  opll_registers_base - constructor
 //-------------------------------------------------
 
-opll_registers::opll_registers() :
-	m_opll2(false),
+template<bool IsOpll2>
+opll_registers_base<IsOpll2>::opll_registers_base() :
 	m_lfo_am_counter(0),
 	m_lfo_pm_counter(0),
 	m_noise_lfsr(1),
@@ -463,7 +463,8 @@ opll_registers::opll_registers() :
 //  reset - reset to initial state
 //-------------------------------------------------
 
-void opll_registers::reset()
+template<bool IsOpll2>
+void opll_registers_base<IsOpll2>::reset()
 {
 	std::fill_n(&m_regdata[0], REGISTERS, 0);
 }
@@ -473,7 +474,8 @@ void opll_registers::reset()
 //  save_restore - save or restore the data
 //-------------------------------------------------
 
-void opll_registers::save_restore(ymfm_saved_state &state)
+template<bool IsOpll2>
+void opll_registers_base<IsOpll2>::save_restore(ymfm_saved_state &state)
 {
 	state.save_restore(m_lfo_am_counter);
 	state.save_restore(m_lfo_pm_counter);
@@ -488,7 +490,8 @@ void opll_registers::save_restore(ymfm_saved_state &state)
 //  indices for each channel; for OPLL this is fixed
 //-------------------------------------------------
 
-void opll_registers::operator_map(operator_mapping &dest) const
+template<bool IsOpll2>
+void opll_registers_base<IsOpll2>::operator_map(operator_mapping &dest) const
 {
 	static const operator_mapping s_fixed_map =
 	{ {
@@ -513,7 +516,8 @@ void opll_registers::operator_map(operator_mapping &dest) const
 //  channels cleanly
 //-------------------------------------------------
 
-bool opll_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint32_t &opmask)
+template<bool IsOpll2>
+bool opll_registers_base<IsOpll2>::write(uint16_t index, uint8_t data, uint32_t &channel, uint32_t &opmask)
 {
 	// unclear the address is masked down to 6 bits or if writes above
 	// the register top are ignored; assuming the latter for now
@@ -551,7 +555,8 @@ bool opll_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint
 //  computations
 //-------------------------------------------------
 
-int32_t opll_registers::clock_noise_and_lfo()
+template<bool IsOpll2>
+int32_t opll_registers_base<IsOpll2>::clock_noise_and_lfo()
 {
 	// implementation is the same as OPL with fixed depths
 	return opl_clock_noise_and_lfo(m_noise_lfsr, m_lfo_am_counter, m_lfo_pm_counter, m_lfo_am, 1, 1);
@@ -565,7 +570,8 @@ int32_t opll_registers::clock_noise_and_lfo()
 //  handle upper channels cleanly
 //-------------------------------------------------
 
-void opll_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata_cache &cache)
+template<bool IsOpll2>
+void opll_registers_base<IsOpll2>::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata_cache &cache)
 {
 	// first set up the instrument data
 	uint32_t instrument = ch_instrument(choffs);
@@ -686,7 +692,8 @@ void opll_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdat
 //  compute_phase_step - compute the phase step
 //-------------------------------------------------
 
-uint32_t opll_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, opdata_cache const &cache, int32_t lfo_raw_pm)
+template<bool IsOpll2>
+uint32_t opll_registers_base<IsOpll2>::compute_phase_step(uint32_t choffs, uint32_t opoffs, opdata_cache const &cache, int32_t lfo_raw_pm)
 {
 	// phase step computation is the same as OPL but the block_freq has one
 	// more bit, which we shift in
@@ -698,7 +705,8 @@ uint32_t opll_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, op
 //  log_keyon - log a key-on event
 //-------------------------------------------------
 
-std::string opll_registers::log_keyon(uint32_t choffs, uint32_t opoffs)
+template<bool IsOpll2>
+std::string opll_registers_base<IsOpll2>::log_keyon(uint32_t choffs, uint32_t opoffs)
 {
 	uint32_t chnum = choffs;
 	uint32_t opnum = opoffs;
@@ -742,14 +750,14 @@ std::string opll_registers::log_keyon(uint32_t choffs, uint32_t opoffs)
 
 
 //-------------------------------------------------
-//  clock_envelope - clock the envelope state
+//  clock_envelope_opll - clock the envelope state
 //  according to the given count; the OPLL has a
 //  7-bit envelope of 0.375dB steps, cut off near
 //  48dB (as in Nuked-OPLL)
 //-------------------------------------------------
 
-template<>
-void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
+template<class RegisterType>
+void fm_operator<RegisterType>::clock_envelope_opll(uint32_t env_counter)
 {
 	// (OPLL-specific) a falling envelope that has reached the cutoff level
 	// (0x7c, 46.5dB) drops to the maximum (silence) on the next clock
@@ -832,6 +840,18 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 
 	// write the level back
 	m_env_attenuation = uint16_t(level << 2);
+}
+
+template<>
+void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
+{
+	clock_envelope_opll(env_counter);
+}
+
+template<>
+void fm_operator<opll2_registers>::clock_envelope(uint32_t env_counter)
+{
+	clock_envelope_opll(env_counter);
 }
 
 
@@ -2111,7 +2131,8 @@ void ymf278b::generate(output_data *output, uint32_t numsamples)
 //  opll_base - constructor
 //-------------------------------------------------
 
-opll_base::opll_base(ymfm_interface &intf, uint8_t const *instrument_data) :
+template<class RegisterType>
+opll_base<RegisterType>::opll_base(ymfm_interface &intf, uint8_t const *instrument_data) :
 	m_address(0),
 	m_fm(intf)
 {
@@ -2123,7 +2144,8 @@ opll_base::opll_base(ymfm_interface &intf, uint8_t const *instrument_data) :
 //  reset - reset the system
 //-------------------------------------------------
 
-void opll_base::reset()
+template<class RegisterType>
+void opll_base<RegisterType>::reset()
 {
 	// reset the engines
 	m_fm.reset();
@@ -2134,7 +2156,8 @@ void opll_base::reset()
 //  save_restore - save or restore the data
 //-------------------------------------------------
 
-void opll_base::save_restore(ymfm_saved_state &state)
+template<class RegisterType>
+void opll_base<RegisterType>::save_restore(ymfm_saved_state &state)
 {
 	state.save_restore(m_address);
 	m_fm.save_restore(state);
@@ -2146,7 +2169,8 @@ void opll_base::save_restore(ymfm_saved_state &state)
 //  register
 //-------------------------------------------------
 
-void opll_base::write_address(uint8_t data)
+template<class RegisterType>
+void opll_base<RegisterType>::write_address(uint8_t data)
 {
 	// OPLL doesn't expose a busy signal, but datasheets are pretty consistent
 	// in indicating that address writes should be no faster than every 12 clocks
@@ -2162,7 +2186,8 @@ void opll_base::write_address(uint8_t data)
 //  interface
 //-------------------------------------------------
 
-void opll_base::write_data(uint8_t data)
+template<class RegisterType>
+void opll_base<RegisterType>::write_data(uint8_t data)
 {
 	// OPLL doesn't expose a busy signal, but datasheets are pretty consistent
 	// in indicating that address writes should be no faster than every 84 clocks
@@ -2178,7 +2203,8 @@ void opll_base::write_data(uint8_t data)
 //  interface
 //-------------------------------------------------
 
-void opll_base::write(uint32_t offset, uint8_t data)
+template<class RegisterType>
+void opll_base<RegisterType>::write(uint32_t offset, uint8_t data)
 {
 	switch (offset & 1)
 	{
@@ -2197,7 +2223,8 @@ void opll_base::write(uint32_t offset, uint8_t data)
 //  generate - generate one sample of sound
 //-------------------------------------------------
 
-void opll_base::generate(output_data *output, uint32_t numsamples)
+template<class RegisterType>
+void opll_base<RegisterType>::generate(output_data *output, uint32_t numsamples)
 {
 	for (uint32_t samp = 0; samp < numsamples; samp++, output++)
 	{
@@ -2264,9 +2291,8 @@ uint8_t const ym2413::s_default_instruments[] =
 //-------------------------------------------------
 
 ym2420::ym2420(ymfm_interface &intf, uint8_t const *instrument_data) :
-	ym2413(intf, instrument_data)
+	opll_base(intf, (instrument_data != nullptr) ? instrument_data : ym2413::s_default_instruments)
 {
-	m_fm.regs().set_opll2(true);
 }
 
 
@@ -2395,5 +2421,8 @@ uint8_t const ds1001::s_default_instruments[] =
 
 template class opl_registers_base<4>;
 template class fm_engine_base<opl_registers_base<4>>;
+
+template class opll_base<opll_registers>;
+template class opll_base<opll2_registers>;
 
 }
