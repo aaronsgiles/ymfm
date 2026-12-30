@@ -101,13 +101,6 @@ namespace ymfm
 //     Internal (fake) registers:
 //           1A -xxxxxxx PM depth
 //
-//     On the YM2164 (OPP):
-//        00-07 xxxxxxxx Total level ramp speed (channel in address bits 0-2)
-//           09 xxx-xx-x Test register, instead of 01
-//              ---x---- Fill 00-07 and 20-FF with FF
-//              ------x- LFO reset
-//        60-7F x------- Ramp to the new total level
-//
 
 class opm_registers : public fm_registers_base
 {
@@ -134,9 +127,6 @@ public:
 
 	// constructor
 	opm_registers();
-
-	// select between the YM2151 and the YM2164 register set
-	void set_opp(bool opp) { m_opp = opp; }
 
 	// reset to initial state
 	void reset();
@@ -166,10 +156,7 @@ public:
 	bool write(uint16_t index, uint8_t data, uint32_t &chan, uint32_t &opmask);
 
 	// clock the noise and LFO, if present, returning LFO PM value
-	int32_t clock_noise_and_lfo();
-
-	// clock the total level ramps (YM2164 only), returning true if any level changed
-	bool clock_total_level();
+	int32_t clock_noise_and_lfo() { return clock_noise_and_lfo(lfo_reset()); }
 
 	// return the AM offset from LFO for the given channel
 	uint32_t lfo_am_offset(uint32_t choffs) const;
@@ -187,15 +174,13 @@ public:
 	std::string log_keyon(uint32_t choffs, uint32_t opoffs);
 
 	// system-wide registers
-	uint32_t test() const                            { return byte(m_opp ? 0x09 : 0x01, 0, 8); }
+	uint32_t test() const                            { return byte(0x01, 0, 8); }
 	uint32_t phase_reset() const                     { return bitfield(test(), 3); }
-	uint32_t lfo_reset() const                       { return bitfield(test(), 1); }
-	uint32_t register_fill() const                   { return m_opp ? bitfield(test(), 4) : 0; } // OPP only
+	uint32_t lfo_reset() const                       { return byte(0x01, 1, 1); }
 	uint32_t noise_frequency() const                 { return byte(0x0f, 0, 5) ^ 0x1f; }
 	uint32_t noise_enable() const                    { return byte(0x0f, 7, 1); }
 	uint32_t timer_a_value() const                   { return word(0x10, 0, 8, 0x11, 0, 2); }
 	uint32_t timer_b_value() const                   { return byte(0x12, 0, 8); }
-	uint32_t timer_b_prescale() const                { return m_opp ? 32 : 16; }
 	uint32_t csm() const                             { return byte(0x14, 7, 1); }
 	uint32_t reset_timer_b() const                   { return byte(0x14, 5, 1); }
 	uint32_t reset_timer_a() const                   { return byte(0x14, 4, 1); }
@@ -220,13 +205,11 @@ public:
 	uint32_t ch_block_freq(uint32_t choffs) const    { return word(0x28, 0, 7, 0x30, 2, 6, choffs); }
 	uint32_t ch_lfo_pm_sens(uint32_t choffs) const   { return byte(0x38, 4, 3, choffs); }
 	uint32_t ch_lfo_am_sens(uint32_t choffs) const   { return byte(0x38, 0, 2, choffs); }
-	uint32_t ch_ramp_speed(uint32_t choffs) const    { return byte(0x00, 0, 8, choffs); } // OPP only
 
 	// per-operator registers
 	uint32_t op_detune(uint32_t opoffs) const        { return byte(0x40, 4, 3, opoffs); }
 	uint32_t op_multiple(uint32_t opoffs) const      { return byte(0x40, 0, 4, opoffs); }
 	uint32_t op_total_level(uint32_t opoffs) const   { return byte(0x60, 0, 7, opoffs); }
-	uint32_t op_ramp_enable(uint32_t opoffs) const   { return byte(0x60, 7, 1, opoffs); } // OPP only
 	uint32_t op_ksr(uint32_t opoffs) const           { return byte(0x80, 6, 2, opoffs); }
 	uint32_t op_attack_rate(uint32_t opoffs) const   { return byte(0x80, 0, 5, opoffs); }
 	uint32_t op_lfo_am_enable(uint32_t opoffs) const { return byte(0xa0, 7, 1, opoffs); }
@@ -237,6 +220,9 @@ public:
 	uint32_t op_release_rate(uint32_t opoffs) const  { return byte(0xe0, 0, 4, opoffs); }
 
 protected:
+	// clock the noise and LFO, holding the LFO in reset if hold_lfo is non-zero
+	int32_t clock_noise_and_lfo(uint32_t hold_lfo);
+
 	// return a bitfield extracted from a byte
 	uint32_t byte(uint32_t offset, uint32_t start, uint32_t count, uint32_t extra_offset = 0) const
 	{
@@ -250,18 +236,78 @@ protected:
 	}
 
 	// internal state
-	bool m_opp;                           // true for the YM2164 register set
 	uint32_t m_lfo_counter;               // LFO counter
 	uint32_t m_noise_lfsr;                // noise LFSR state
 	uint8_t m_noise_counter;              // noise counter
 	uint8_t m_noise_state;                // latched noise state
 	uint8_t m_noise_lfo;                  // latched LFO noise value
 	uint8_t m_lfo_am;                     // current LFO AM value
-	uint8_t m_ramp_counter[CHANNELS];     // total level ramp counters (OPP only)
-	uint32_t m_total_level[OPERATORS];    // current total levels * 8 (OPP only)
 	uint8_t m_regdata[REGISTERS];         // register data
 	int16_t m_lfo_waveform[4][LFO_WAVEFORM_LENGTH]; // LFO waveforms; AM in low 8, PM in upper 8
 	uint16_t m_waveform[WAVEFORMS][WAVEFORM_LENGTH]; // waveforms
+};
+
+
+// ======================> opp_registers
+
+//
+// OPP register map; the registers not listed here are the same as on the OPM:
+//
+//      System-wide registers:
+//           09 xxx-xx-x Test register (instead of 01)
+//              ---x---- Fill 00-07 and 20-FF with FF
+//              ----x--- Hold all phases in reset
+//              ------x- LFO reset
+//           12 xxxxxxxx Timer B value (counts at half the speed of the OPM)
+//
+//     Per-channel registers (channel in address bits 0-2)
+//        00-07 xxxxxxxx Total level ramp speed
+//
+//     Per-operator registers (channel in address bits 0-2, operator in bits 3-4)
+//        60-7F x------- Ramp to the new total level
+//              -xxxxxxx Total level (0-127)
+//
+
+// the engine picks these members over those of opm_registers at compile time;
+// nothing is virtual, so code in opm_registers must not depend on them
+class opp_registers : public opm_registers
+{
+public:
+	// reset to initial state
+	void reset();
+
+	// save/restore
+	void save_restore(ymfm_saved_state &state);
+
+	// handle writes to the register array
+	bool write(uint16_t index, uint8_t data, uint32_t &chan, uint32_t &opmask);
+
+	// clock the noise and LFO, returning LFO PM value
+	int32_t clock_noise_and_lfo() { return opm_registers::clock_noise_and_lfo(lfo_reset()); }
+
+	// clock the total level ramps, returning true if any level changed
+	bool clock_total_level();
+
+	// caching helpers
+	void cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata_cache &cache);
+
+	// system-wide registers
+	uint32_t test() const                            { return byte(0x09, 0, 8); }
+	uint32_t register_fill() const                   { return bitfield(test(), 4); }
+	uint32_t phase_reset() const                     { return bitfield(test(), 3); }
+	uint32_t lfo_reset() const                       { return bitfield(test(), 1); }
+	uint32_t timer_b_prescale() const                { return 32; }
+
+	// per-channel registers
+	uint32_t ch_ramp_speed(uint32_t choffs) const    { return byte(0x00, 0, 8, choffs); }
+
+	// per-operator registers
+	uint32_t op_ramp_enable(uint32_t opoffs) const   { return byte(0x60, 7, 1, opoffs); }
+
+private:
+	// internal state
+	uint8_t m_ramp_counter[CHANNELS];     // total level ramp counters
+	uint32_t m_total_level[OPERATORS];    // current total levels * 8
 };
 
 
@@ -280,7 +326,7 @@ public:
 	static constexpr uint32_t OUTPUTS = fm_engine::OUTPUTS;
 
 	// constructor
-	ym2151(ymfm_interface &intf) : ym2151(intf, VARIANT_YM2151) { }
+	ym2151(ymfm_interface &intf);
 
 	// reset
 	void reset();
@@ -305,18 +351,7 @@ public:
 	void generate(output_data *output, uint32_t numsamples = 1);
 
 protected:
-	// variants
-	enum opm_variant
-	{
-		VARIANT_YM2151,
-		VARIANT_YM2164
-	};
-
-	// internal constructor
-	ym2151(ymfm_interface &intf, opm_variant variant);
-
 	// internal state
-	opm_variant m_variant;           // chip variant
 	uint8_t m_address;               // address register
 	fm_engine m_fm;                  // core FM engine
 };
@@ -333,11 +368,42 @@ protected:
 // its test register is at 09 instead of 01, timer B's frequency is half that
 // of the 2151, and a total level written with bit 7 set is reached gradually,
 // at a speed set by registers 00-07
-class ym2164 : public ym2151
+class ym2164
 {
 public:
+	using fm_engine = fm_engine_base<opp_registers>;
+	using output_data = fm_engine::output_data;
+	static constexpr uint32_t OUTPUTS = fm_engine::OUTPUTS;
+
 	// constructor
-	ym2164(ymfm_interface &intf) : ym2151(intf, VARIANT_YM2164) { }
+	ym2164(ymfm_interface &intf);
+
+	// reset
+	void reset();
+
+	// save/restore
+	void save_restore(ymfm_saved_state &state);
+
+	// pass-through helpers
+	uint32_t sample_rate(uint32_t input_clock) const { return m_fm.sample_rate(input_clock); }
+	void invalidate_caches() { m_fm.invalidate_caches(); }
+
+	// read access
+	uint8_t read_status();
+	uint8_t read(uint32_t offset);
+
+	// write access
+	void write_address(uint8_t data);
+	void write_data(uint8_t data);
+	void write(uint32_t offset, uint8_t data);
+
+	// generate one sample of sound
+	void generate(output_data *output, uint32_t numsamples = 1);
+
+protected:
+	// internal state
+	uint8_t m_address;               // address register
+	fm_engine m_fm;                  // core FM engine
 };
 
 }

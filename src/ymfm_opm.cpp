@@ -43,7 +43,6 @@ namespace ymfm
 //-------------------------------------------------
 
 opm_registers::opm_registers() :
-	m_opp(false),
 	m_lfo_counter(0),
 	m_noise_lfsr(1),
 	m_noise_counter(0),
@@ -87,8 +86,6 @@ opm_registers::opm_registers() :
 void opm_registers::reset()
 {
 	std::fill_n(&m_regdata[0], REGISTERS, 0);
-	std::fill_n(&m_ramp_counter[0], CHANNELS, 0);
-	std::fill_n(&m_total_level[0], OPERATORS, 0);
 
 	// enable output on both channels by default
 	m_regdata[0x20] = m_regdata[0x21] = m_regdata[0x22] = m_regdata[0x23] = 0xc0;
@@ -112,12 +109,6 @@ void opm_registers::save_restore(ymfm_saved_state &state)
 
 	// the noise waveform is filled in as the LFO runs
 	state.save_restore(m_lfo_waveform[3]);
-
-	if (m_opp)
-	{
-		state.save_restore(m_ramp_counter);
-		state.save_restore(m_total_level);
-	}
 }
 
 
@@ -158,29 +149,12 @@ bool opm_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint3
 {
 	assert(index < REGISTERS);
 
-	// while the fill bit is set, the per-channel and per-operator registers of
-	// the YM2164 only take FF
-	if (register_fill() && (index < 0x08 || index >= 0x20))
-		data = 0xff;
-
 	// LFO AM/PM depth are written to the same register (0x19);
 	// redirect the PM depth to an unused neighbor (0x1a)
 	if (index == 0x19)
 		m_regdata[index + bitfield(data, 7)] = data;
 	else if (index != 0x1a)
 		m_regdata[index] = data;
-
-	// setting the fill bit overwrites the registers, and they stay that way when
-	// it is cleared; the total levels ramp to 7F, since FF has the ramp bit set
-	if (index == 0x09 && register_fill())
-	{
-		std::fill_n(&m_regdata[0x00], 0x08, 0xff);
-		std::fill_n(&m_regdata[0x20], REGISTERS - 0x20, 0xff);
-	}
-
-	// without the ramp, a new total level applies at once
-	if (m_opp && (index & 0xe0) == 0x60 && !op_ramp_enable(index & 0x1f))
-		m_total_level[index & 0x1f] = op_total_level(index & 0x1f) << 3;
 
 	// handle writes to the key on index
 	if (index == 0x08)
@@ -199,7 +173,7 @@ bool opm_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint3
 //  computations
 //-------------------------------------------------
 
-int32_t opm_registers::clock_noise_and_lfo()
+int32_t opm_registers::clock_noise_and_lfo(uint32_t hold_lfo)
 {
 	// base noise frequency is measured at 2x 1/2 FM frequency; this
 	// means each tick counts as two steps against the noise counter
@@ -229,7 +203,7 @@ int32_t opm_registers::clock_noise_and_lfo()
 
 	// bit 1 of the test register is officially undocumented but has been
 	// discovered to hold the LFO in reset while active
-	if (lfo_reset())
+	if (hold_lfo)
 		m_lfo_counter = 0;
 
 	// now pull out the non-fractional LFO value
@@ -251,42 +225,6 @@ int32_t opm_registers::clock_noise_and_lfo()
 
 	// apply depth to the PM value and return it
 	return ((ampm >> 8) * int32_t(lfo_pm_depth())) >> 7;
-}
-
-
-//-------------------------------------------------
-//  clock_total_level - clock the total level ramps
-//  of the YM2164, returning true if any level
-//  changed
-//-------------------------------------------------
-
-bool opm_registers::clock_total_level()
-{
-	bool changed = false;
-	for (uint32_t choffs = 0; choffs < CHANNELS; choffs++)
-	{
-		// each channel takes a step every (speed + 1) samples; the counter is
-		// compared for equality, so it goes all the way around if the speed is
-		// set below it
-		if (m_ramp_counter[choffs]++ != ch_ramp_speed(choffs))
-			continue;
-		m_ramp_counter[choffs] = 0;
-
-		// a step is 1/8 of a total level; the chip only compares the integer
-		// parts, so a level coming down stops 7/8 above its target
-		for (uint32_t opoffs = choffs; opoffs < OPERATORS; opoffs += CHANNELS)
-			if (op_ramp_enable(opoffs))
-			{
-				uint32_t current = m_total_level[opoffs] >> 3;
-				uint32_t target = op_total_level(opoffs);
-				if (current != target)
-				{
-					m_total_level[opoffs] += (current < target) ? 1 : -1;
-					changed = true;
-				}
-			}
-	}
-	return changed;
 }
 
 
@@ -353,7 +291,7 @@ void opm_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 		cache.phase_step = opdata_cache::PHASE_STEP_DYNAMIC;
 
 	// total level, scaled by 8
-	cache.total_level = m_opp ? m_total_level[opoffs] : (op_total_level(opoffs) << 3);
+	cache.total_level = op_total_level(opoffs) << 3;
 
 	// 4-bit sustain level, but 15 means 31 so effectively 5 bits
 	cache.eg_sustain = op_sustain_level(opoffs);
@@ -456,6 +394,112 @@ std::string opm_registers::log_keyon(uint32_t choffs, uint32_t opoffs)
 
 
 //*********************************************************
+//  OPP REGISTERS
+//*********************************************************
+
+//-------------------------------------------------
+//  reset - reset to initial state
+//-------------------------------------------------
+
+void opp_registers::reset()
+{
+	opm_registers::reset();
+	std::fill_n(&m_ramp_counter[0], CHANNELS, 0);
+	std::fill_n(&m_total_level[0], OPERATORS, 0);
+}
+
+
+//-------------------------------------------------
+//  save_restore - save or restore the data
+//-------------------------------------------------
+
+void opp_registers::save_restore(ymfm_saved_state &state)
+{
+	opm_registers::save_restore(state);
+	state.save_restore(m_ramp_counter);
+	state.save_restore(m_total_level);
+}
+
+
+//-------------------------------------------------
+//  write - handle writes to the register array
+//-------------------------------------------------
+
+bool opp_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint32_t &opmask)
+{
+	// while the fill bit is set, the per-channel and per-operator registers
+	// only take FF
+	if (register_fill() && (index < 0x08 || index >= 0x20))
+		data = 0xff;
+
+	bool result = opm_registers::write(index, data, channel, opmask);
+
+	// setting the fill bit overwrites the registers, and they stay that way when
+	// it is cleared; the total levels ramp to 7F, since FF has the ramp bit set
+	if (index == 0x09 && register_fill())
+	{
+		std::fill_n(&m_regdata[0x00], 0x08, 0xff);
+		std::fill_n(&m_regdata[0x20], REGISTERS - 0x20, 0xff);
+	}
+
+	// without the ramp, a new total level applies at once
+	if ((index & 0xe0) == 0x60 && !op_ramp_enable(index & 0x1f))
+		m_total_level[index & 0x1f] = op_total_level(index & 0x1f) << 3;
+
+	return result;
+}
+
+
+//-------------------------------------------------
+//  clock_total_level - clock the total level
+//  ramps, returning true if any level changed
+//-------------------------------------------------
+
+bool opp_registers::clock_total_level()
+{
+	bool changed = false;
+	for (uint32_t choffs = 0; choffs < CHANNELS; choffs++)
+	{
+		// each channel takes a step every (speed + 1) samples; the counter is
+		// compared for equality, so it goes all the way around if the speed is
+		// set below it
+		if (m_ramp_counter[choffs]++ != ch_ramp_speed(choffs))
+			continue;
+		m_ramp_counter[choffs] = 0;
+
+		// a step is 1/8 of a total level; the chip only compares the integer
+		// parts, so a level coming down stops 7/8 above its target
+		for (uint32_t opoffs = choffs; opoffs < OPERATORS; opoffs += CHANNELS)
+			if (op_ramp_enable(opoffs))
+			{
+				uint32_t current = m_total_level[opoffs] >> 3;
+				uint32_t target = op_total_level(opoffs);
+				if (current != target)
+				{
+					m_total_level[opoffs] += (current < target) ? 1 : -1;
+					changed = true;
+				}
+			}
+	}
+	return changed;
+}
+
+
+//-------------------------------------------------
+//  cache_operator_data - fill the operator cache
+//  with prefetched data
+//-------------------------------------------------
+
+void opp_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata_cache &cache)
+{
+	// same as OPM, except that the total level is where its ramp has got to
+	opm_registers::cache_operator_data(choffs, opoffs, cache);
+	cache.total_level = m_total_level[opoffs];
+}
+
+
+
+//*********************************************************
 //  YM2151
 //*********************************************************
 
@@ -463,12 +507,10 @@ std::string opm_registers::log_keyon(uint32_t choffs, uint32_t opoffs)
 //  ym2151 - constructor
 //-------------------------------------------------
 
-ym2151::ym2151(ymfm_interface &intf, opm_variant variant) :
-	m_variant(variant),
+ym2151::ym2151(ymfm_interface &intf) :
 	m_address(0),
 	m_fm(intf)
 {
-	m_fm.regs().set_opp(m_variant == VARIANT_YM2164);
 }
 
 
@@ -590,10 +632,6 @@ void ym2151::generate(output_data *output, uint32_t numsamples)
 {
 	for (uint32_t samp = 0; samp < numsamples; samp++, output++)
 	{
-		// the total levels are cached, so refresh them when a ramp moves one
-		if (m_variant == VARIANT_YM2164 && m_fm.regs().clock_total_level())
-			m_fm.invalidate_caches();
-
 		// clock the system
 		m_fm.clock(fm_engine::ALL_CHANNELS);
 
@@ -601,6 +639,157 @@ void ym2151::generate(output_data *output, uint32_t numsamples)
 		m_fm.output(output->clear(), 0, 32767, fm_engine::ALL_CHANNELS);
 
 		// YM2151 uses an external DAC (YM3012) with mantissa/exponent format
+		// convert to 10.3 floating point value and back to simulate truncation
+		output->roundtrip_fp();
+	}
+}
+
+
+
+//*********************************************************
+//  YM2164
+//*********************************************************
+
+//-------------------------------------------------
+//  ym2164 - constructor
+//-------------------------------------------------
+
+ym2164::ym2164(ymfm_interface &intf) :
+	m_address(0),
+	m_fm(intf)
+{
+}
+
+
+//-------------------------------------------------
+//  reset - reset the system
+//-------------------------------------------------
+
+void ym2164::reset()
+{
+	// reset the engines
+	m_fm.reset();
+}
+
+
+//-------------------------------------------------
+//  save_restore - save or restore the data
+//-------------------------------------------------
+
+void ym2164::save_restore(ymfm_saved_state &state)
+{
+	m_fm.save_restore(state);
+	state.save_restore(m_address);
+}
+
+
+//-------------------------------------------------
+//  read_status - read the status register
+//-------------------------------------------------
+
+uint8_t ym2164::read_status()
+{
+	uint8_t result = m_fm.status();
+	if (m_fm.intf().ymfm_is_busy())
+		result |= fm_engine::STATUS_BUSY;
+	return result;
+}
+
+
+//-------------------------------------------------
+//  read - handle a read from the device
+//-------------------------------------------------
+
+uint8_t ym2164::read(uint32_t offset)
+{
+	uint8_t result = 0xff;
+	switch (offset & 1)
+	{
+		case 0: // data port (unused)
+			debug::log_unexpected_read_write("Unexpected read from YM2164 offset %d\n", offset & 3);
+			break;
+
+		case 1: // status port, YM2203 compatible
+			result = read_status();
+			break;
+	}
+	return result;
+}
+
+
+//-------------------------------------------------
+//  write_address - handle a write to the address
+//  register
+//-------------------------------------------------
+
+void ym2164::write_address(uint8_t data)
+{
+	// just set the address
+	m_address = data;
+}
+
+
+//-------------------------------------------------
+//  write - handle a write to the register
+//  interface
+//-------------------------------------------------
+
+void ym2164::write_data(uint8_t data)
+{
+	// write the FM register
+	m_fm.write(m_address, data);
+
+	// special cases
+	if (m_address == 0x1b)
+	{
+		// writes to register 0x1B send the upper 2 bits to the output lines
+		m_fm.intf().ymfm_external_write(ACCESS_IO, 0, data >> 6);
+	}
+
+	// mark busy for a bit
+	m_fm.intf().ymfm_set_busy_end(32 * m_fm.clock_prescale());
+}
+
+
+//-------------------------------------------------
+//  write - handle a write to the register
+//  interface
+//-------------------------------------------------
+
+void ym2164::write(uint32_t offset, uint8_t data)
+{
+	switch (offset & 1)
+	{
+		case 0: // address port
+			write_address(data);
+			break;
+
+		case 1: // data port
+			write_data(data);
+			break;
+	}
+}
+
+
+//-------------------------------------------------
+//  generate - generate one sample of sound
+//-------------------------------------------------
+
+void ym2164::generate(output_data *output, uint32_t numsamples)
+{
+	for (uint32_t samp = 0; samp < numsamples; samp++, output++)
+	{
+		// the total levels are cached, so refresh them when a ramp moves one
+		if (m_fm.regs().clock_total_level())
+			m_fm.invalidate_caches();
+
+		// clock the system
+		m_fm.clock(fm_engine::ALL_CHANNELS);
+
+		// update the FM content; full 14-bit with no intermediate clipping, as on OPM
+		m_fm.output(output->clear(), 0, 32767, fm_engine::ALL_CHANNELS);
+
+		// the output has the same mantissa/exponent format as the YM2151's;
 		// convert to 10.3 floating point value and back to simulate truncation
 		output->roundtrip_fp();
 	}
