@@ -50,13 +50,14 @@ namespace ymfm
 //
 //      System-wide registers:
 //           08 -----xxx Load preset (not sure how it gets saved)
+//           09 xxxxxxxx Test register
+//              ----x--- Hold all phases in reset
 //           0F x------- Noise enable
 //              ---xxxxx Noise frequency
 //           10 xxxxxxxx Timer A value (upper 8 bits)
 //           11 ------xx Timer A value (lower 2 bits)
 //           12 xxxxxxxx Timer B value
-//           14 x------- CSM mode
-//              --x----- Reset timer B
+//           14 --x----- Reset timer B
 //              ---x---- Reset timer A
 //              ----x--- Enable timer B
 //              -----x-- Enable timer A
@@ -195,11 +196,13 @@ public:
 	std::string log_keyon(uint32_t choffs, uint32_t opoffs);
 
 	// system-wide registers
+	uint32_t test() const                            { return byte(0x09, 0, 8); }
+	uint32_t phase_reset() const                     { return bitfield(test(), 3); }
 	uint32_t noise_frequency() const                 { return byte(0x0f, 0, 5); }
 	uint32_t noise_enable() const                    { return byte(0x0f, 7, 1); }
 	uint32_t timer_a_value() const                   { return word(0x10, 0, 8, 0x11, 0, 2); }
 	uint32_t timer_b_value() const                   { return byte(0x12, 0, 8); }
-	uint32_t csm() const                             { return byte(0x14, 7, 1); }
+	uint32_t csm() const                             { return 0; } // no CSM on the OPZ
 	uint32_t reset_timer_b() const                   { return byte(0x14, 5, 1); }
 	uint32_t reset_timer_a() const                   { return byte(0x14, 4, 1); }
 	uint32_t enable_timer_b() const                  { return byte(0x14, 3, 1); }

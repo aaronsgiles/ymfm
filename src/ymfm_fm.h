@@ -116,6 +116,8 @@ public:
 	//           bool EG_HAS_SSG: True if the chip has SSG envelope support (OPN)
 	//     bool EG_LOW_PRECISION: True if the envelope has 7 bits of 0.375dB and is cut off near 48dB (OPLL)
 	//      bool MODULATOR_DELAY: True if the modulator is delayed by 1 sample (OPL pre-OPL3)
+	//     uint32_t CYMBAL_PHASE: The phase of the top cymbal within each half of the waveform (OPL3+ differs)
+	//  uint32_t MODE_WRITE_DELAY: Master clocks before a mode register write takes effect
 	//
 	static constexpr bool DYNAMIC_OPS = false;
 	static constexpr bool EG_HAS_DEPRESS = false;
@@ -123,10 +125,13 @@ public:
 	static constexpr bool EG_HAS_SSG = false;
 	static constexpr bool EG_LOW_PRECISION = false;
 	static constexpr bool MODULATOR_DELAY = false;
+	static constexpr uint32_t CYMBAL_PHASE = 0x100;
+	static constexpr uint32_t MODE_WRITE_DELAY = 0;
 
 	// system-wide register defaults
 	uint32_t status_mask() const                     { return 0; } // OPL only
 	uint32_t irq_reset() const                       { return 0; } // OPL only
+	uint32_t phase_reset() const                     { return 0; } // unknown on OPQ/OPX
 	uint32_t noise_enable() const                    { return 0; } // OPM only
 	uint32_t rhythm_enable() const                   { return 0; } // OPL only
 
@@ -201,6 +206,9 @@ public:
 	// prepare prior to clocking
 	bool prepare();
 
+	// is a CSM key on pending, to be keyed off at the next prepare?
+	bool csm_keyon_live() const { return bitfield(m_keyon_live, KEYON_CSM) != 0; }
+
 	// master clocking function
 	void clock(uint32_t env_counter, int32_t lfo_raw_pm);
 
@@ -222,7 +230,7 @@ public:
 	// simple getters for debugging
 	envelope_state debug_eg_state() const { return m_env_state; }
 	uint16_t debug_eg_attenuation() const { return m_env_attenuation; }
-	uint8_t debug_ssg_inverted() const { return m_ssg_inverted; }
+	uint8_t debug_ssg_inverted() const { return ssg_inverted(); }
 	opdata_cache &debug_cache() { return m_cache; }
 
 private:
@@ -241,13 +249,23 @@ private:
 	// return effective attenuation of the envelope
 	uint32_t envelope_attenuation(uint32_t am_offset) const;
 
+	// SSG-EG inversion of the output: the direction XOR the inverted start bit
+	// of the current mode, while the key is on
+	uint8_t ssg_inverted() const { return uint8_t(m_key_state & ssg_inverted_ignoring_key()); }
+	uint8_t ssg_inverted_ignoring_key() const
+	{
+		if (!m_regs.op_ssg_eg_enable(m_opoffs))
+			return 0;
+		return uint8_t(m_ssg_direction ^ bitfield(m_regs.op_ssg_eg_mode(m_opoffs), 2));
+	}
+
 	// internal state
 	uint32_t m_choffs;                     // channel offset in registers
 	uint32_t m_opoffs;                     // operator offset in registers
 	uint32_t m_phase;                      // current phase value (10.10 format)
 	uint16_t m_env_attenuation;            // computed envelope attenuation (4.6 format)
 	envelope_state m_env_state;            // current envelope state
-	uint8_t m_ssg_inverted;                // non-zero if the output should be inverted (bit 0)
+	uint8_t m_ssg_direction;               // SSG-EG direction, flipped by the alternating modes (bit 0)
 	uint8_t m_key_state;                   // current key state: on or off (bit 0)
 	uint8_t m_keyon_live;                  // live key on state (bit 0 = direct, bit 1 = rhythm, bit 2 = CSM)
 	opdata_cache m_cache;                  // cached values for performance
@@ -293,6 +311,15 @@ public:
 	// prepare prior to clocking
 	bool prepare();
 
+	// is a CSM key on pending on any operator?
+	bool csm_keyon_live() const
+	{
+		for (auto op : m_op)
+			if (op != nullptr && op->csm_keyon_live())
+				return true;
+		return false;
+	}
+
 	// master clocking function
 	void clock(uint32_t env_counter, int32_t lfo_raw_pm);
 
@@ -315,6 +342,9 @@ public:
 
 	// return a reference to our registers
 	RegisterType &regs() const { return m_regs; }
+
+	// return the current phase of one of our operators
+	uint32_t op_phase(uint32_t index) const { return m_op[index]->phase(); }
 
 	// simple getters for debugging
 	fm_operator<RegisterType> *debug_operator(uint32_t index) const { return m_op[index]; }
