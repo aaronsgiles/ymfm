@@ -236,16 +236,17 @@ bool opz_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint3
 	else if (index < 0x100)
 		m_regdata[index] = data;
 
-	// handle writes to the key on index; as on the YM2151, bits 6-3 key the
-	// operators of the channel in bits 2-0 on and off (YM2414-LLE, and a real
-	// YM2414); bit 6 of $20-$27 enables the envelope interrupt of the channel
-	// instead (see ym2414::check_eg_interrupt). The TX81Z firmware keys a
-	// channel off here with bits 6-3 clear, enables its interrupt, and keys it
-	// on with bits 6-3 set from its interrupt handler
+	// handle writes to the key on index; bits 6-3 key the operators of the
+	// channel in bits 2-0 on and off. Unlike on the YM2151, bit 4 keys the
+	// operator at $68 and bit 5 the one at $70 (a real YM2414B; YM2414-LLE
+	// has them as on the YM2151). Bit 6 of $20-$27 enables the envelope
+	// interrupt of the channel (see ym2414::check_eg_interrupt). The TX81Z
+	// firmware keys a channel off here with bits 6-3 clear, enables its
+	// interrupt, and keys it on with bits 6-3 set from its interrupt handler
 	if (index == 0x08)
 	{
 		channel = bitfield(data, 0, 3);
-		opmask = bitfield(data, 3, 4);
+		opmask = bitfield(data, 3) | (bitfield(data, 5) << 1) | (bitfield(data, 4) << 2) | (bitfield(data, 6) << 3);
 
 		// according to the TX81Z manual, the sync option causes the LFOs
 		// to reset at each note on
@@ -788,11 +789,10 @@ void ym2414::check_eg_interrupt()
 		return true;
 	};
 
-	// each channel watches operator 3 (address bits 4-3), the one keyed by
-	// bit 6 of $08; with bits 1-0 of $15 both set, channels 6 and 7 watch
-	// operator 2 instead, keyed by bit 4; the first match in slot order
-	// fills the channel field, and operators 2 come before operators 3
-	// (YM2414-LLE)
+	// each channel watches operator 3 (address bits 4-3); with bits 1-0 of
+	// $15 both set, channels 6 and 7 watch operator 2 instead; the first
+	// match in slot order fills the channel field, and operators 2 come
+	// before operators 3 (YM2414-LLE)
 	bool alt = (m_fm.regs().eg_interrupt_select() == 3);
 	if (alt && (signal(6, 1) || signal(7, 1)))
 		return;
