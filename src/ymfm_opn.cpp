@@ -1030,6 +1030,8 @@ void ym2608::save_restore(ymfm_saved_state &state)
 	m_ssg_resampler.save_restore(state);
 	m_adpcm_a.save_restore(state);
 	m_adpcm_b.save_restore(state);
+
+	update_prescale(m_fm.clock_prescale());
 }
 
 
