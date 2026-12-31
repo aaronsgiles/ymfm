@@ -350,22 +350,22 @@ static uint32_t opl_compute_phase_step(uint32_t block_freq, uint32_t multiple, i
 	// OPL phase calculation has no detuning, but uses FNUMs like
 	// the OPN version, and computes PM a bit differently
 
-	// extract frequency number as a 12-bit fraction
-	uint32_t fnum = bitfield(block_freq, 0, 10) << 2;
+	// extract frequency number
+	uint32_t fnum = bitfield(block_freq, 0, 10);
 
 	// apply the phase adjustment based on the upper 3 bits
-	// of FNUM and the PM depth parameters
-	fnum += (lfo_raw_pm * bitfield(block_freq, 7, 3)) >> 1;
+	// of FNUM and the PM depth parameters; the chip drops the
+	// fraction in both directions, and the sum can exceed 10 bits
+	fnum += lfo_raw_pm * int32_t(bitfield(block_freq, 7, 3)) / 8;
 
-	// keep fnum to 12 bits
-	fnum &= 0xfff;
-
-	// apply block shift to compute phase step
+	// apply block shift to compute phase step; the chip's phase has one
+	// fractional bit less than ours, so the lowest bit is lost both here
+	// and after the multiplier
 	uint32_t block = bitfield(block_freq, 10, 3);
-	uint32_t phase_step = (fnum << block) >> 2;
+	uint32_t phase_step = (fnum << block) >> 1;
 
 	// apply frequency multiplier (which is cached as an x.1 value)
-	return (phase_step * multiple) >> 1;
+	return ((phase_step * multiple) >> 1) << 1;
 }
 
 template<int Revision>
@@ -521,6 +521,11 @@ bool opll_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint
 	if (index >= REGISTERS)
 		return false;
 
+	// there are only 9 channels, but the chip also responds to the remaining
+	// addresses of each group, modulo 9: $19 acts as $10, up to $1F as $16
+	if (index >= 0x10 && bitfield(index, 0, 4) >= CHANNELS)
+		index -= CHANNELS;
+
 	// write the new data
 	m_regdata[index] = data;
 
@@ -622,10 +627,9 @@ void opll_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdat
 	if (ksl != 0)
 		cache.total_level += opl_key_scale_atten(bitfield(block_freq, 9, 3), bitfield(block_freq, 5, 4)) << ksl;
 
-	// 4-bit sustain level, but 15 means 31 so effectively 5 bits
+	// 4-bit sustain level in 3dB steps; unlike OPL, 15 is 45dB, not 93dB;
+	// left unshifted, as only the OPLL's own clock_envelope() reads it
 	cache.eg_sustain = op_sustain_level(opoffs);
-	cache.eg_sustain |= (cache.eg_sustain + 1) & 0x10;
-	cache.eg_sustain <<= 5;
 
 	// The envelope diagram in the YM2413 datasheet gives values for these
 	// in ms from 0->48dB. The attack/decay tables give values in ms from
@@ -641,25 +645,46 @@ void opll_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdat
 	// the instrument data. In this case, Relief Pitcher's credit sound bears out
 	// that the Release Rate is used during sustain, and that the constant RR
 	// (or RS) is used during the release phase.
-	constexpr uint8_t DP = 12 * 4;
-	constexpr uint8_t RR = 7 * 4;
-	constexpr uint8_t RS = 5 * 4;
+	constexpr uint8_t DP = 12;
+	constexpr uint8_t RR = 7;
+	constexpr uint8_t RS = 5;
 
-	// determine KSR adjustment for envelope rates
+	// determine KSR adjustment for envelope rates; it applies to the fixed
+	// DP, RR and RS rates as well
 	uint32_t ksrval = keycode >> (2 * (op_ksr(opoffs) ^ 1));
-	cache.eg_rate[EG_DEPRESS] = DP;
+	cache.eg_rate[EG_DEPRESS] = effective_rate(DP * 4, ksrval);
 	cache.eg_rate[EG_ATTACK] = effective_rate(op_attack_rate(opoffs) * 4, ksrval);
 	cache.eg_rate[EG_DECAY] = effective_rate(op_decay_rate(opoffs) * 4, ksrval);
+
+	// compute baseline raw sustain/release values based on operator/channel sustain
+	uint32_t raw_sustain;
+	uint32_t raw_release;
 	if (op_eg_sustain(opoffs))
 	{
-		cache.eg_rate[EG_SUSTAIN] = 0;
-		cache.eg_rate[EG_RELEASE] = ch_sustain(choffs) ? RS : effective_rate(op_release_rate(opoffs) * 4, ksrval);
+		raw_sustain = 0;
+		raw_release = ch_sustain(choffs) ? RS : op_release_rate(opoffs);
 	}
 	else
 	{
-		cache.eg_rate[EG_SUSTAIN] = effective_rate(op_release_rate(opoffs) * 4, ksrval);
-		cache.eg_rate[EG_RELEASE] = ch_sustain(choffs) ? RS : RR;
+		raw_sustain = op_release_rate(opoffs);
+		raw_release = ch_sustain(choffs) ? RS : RR;
 	}
+
+	// the modulator does not release on key off: its envelope holds until the
+	// next key on; in rhythm mode, HH and TOM sit in the modulator slots of
+	// channels 7 and 8 and release at their own RR whatever EGT, since the
+	// fixed RR of percussive instruments applies to carriers only
+	if (bitfield(opoffs, 0) == 0)
+	{
+		if (!(rhythm_enable() && choffs >= 7))
+			raw_release = 0;
+		else if (!op_eg_sustain(opoffs) && !ch_sustain(choffs))
+			raw_release = op_release_rate(opoffs);
+	}
+
+	// set final values after applying KSR
+	cache.eg_rate[EG_SUSTAIN] = effective_rate(raw_sustain * 4, ksrval);
+	cache.eg_rate[EG_RELEASE] = effective_rate(raw_release * 4, ksrval);
 }
 
 
@@ -719,6 +744,100 @@ std::string opll_registers::log_keyon(uint32_t choffs, uint32_t opoffs)
 		end += snprintf(&buffer[end], sizeof(buffer) - end, " rhy=1");
 
 	return buffer;
+}
+
+
+//-------------------------------------------------
+//  clock_envelope - clock the envelope state
+//  according to the given count; the OPLL has a
+//  7-bit envelope of 0.375dB steps, cut off near
+//  48dB (as in Nuked-OPLL)
+//-------------------------------------------------
+
+template<>
+void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
+{
+	// (OPLL-specific) a falling envelope that has reached the cutoff level
+	// (0x7c, 46.5dB) drops to the maximum (silence) on the next clock
+	if (m_env_attenuation >= (0x7c << 2) && m_env_state != EG_ATTACK)
+		m_env_attenuation = EG_MAX;
+
+	// (OPLL-specific) now extract the 7-bit level from the 10-bit m_env_attenuation
+	uint16_t level = m_env_attenuation >> 2;
+
+	// handle attack->decay transitions
+	if (m_env_state == EG_ATTACK && level == 0)
+		m_env_state = EG_DECAY;
+
+	// handle decay->sustain transitions; it is important to do this immediately
+	// after the attack->decay transition above in the event that the sustain level
+	// is set to 0 (in which case we will skip right to sustain without doing any
+	// decay); as an example where this can be heard, check the cymbals sound
+	// in channel 0 of shinobi's test mode sound #5
+	//
+	// (OPLL-specific) decay ends only within the sustain level's band of 8 steps,
+	// so a level that is already past it keeps decaying
+	if (m_env_state == EG_DECAY && uint32_t(level >> 3) == m_cache.eg_sustain)
+		m_env_state = EG_SUSTAIN;
+
+	// fetch the appropriate 6-bit rate value from the cache
+	uint32_t rate = m_cache.eg_rate[m_env_state];
+
+	// (OPLL-specific) since level has 2 fewer low bits as compared to the OPL, each
+	// step is the same as 4 clocks of an equivalent OPL rate; for rates below 48,
+	// the OPLL accounts for this by counting 1/4 as often (looking at the low 13
+	// bits as opposed to the low 11 bits)
+	uint32_t fraction_bits = (rate < 48) ? 13 : 11;
+
+	// (OPLL-specific) for non-attack rates above 48, the OPLL instead adjusts
+	// the effective rate downward by 8, which has a somewhat different effect
+	if (rate >= 48 && m_env_state != EG_ATTACK)
+		rate -= 8;
+
+	// (OPLL-specific) attack is the odd case here; for rates above 48, it allows
+	// the counting to continue at the 4x rate, while below 48 it replicates the
+	// 4x rate by counting four times each step, giving a coarser envelope
+	uint32_t burst = (m_env_state == EG_ATTACK && rate < 48) ? 4 : 1;
+
+	// compute the rate shift value; this is the shift needed to
+	// apply to the env_counter such that it becomes a 5.fraction_bits fixed
+	// point number
+	uint32_t rate_shift = rate >> 2;
+	env_counter <<= rate_shift;
+
+	// (OPLL-specific) see if the fractional part is 0, or one of the first
+	// clocks after 0 in a burst; if not, it's not time to clock
+	if (bitfield(env_counter, 0, fraction_bits) >= (burst << rate_shift))
+		return;
+
+	// determine the increment based on the non-fractional part of env_counter;
+	uint32_t relevant_bits = bitfield(env_counter, (rate_shift <= fraction_bits) ? fraction_bits : rate_shift, 3);
+	uint32_t increment = attenuation_increment(rate, relevant_bits);
+
+	// attack is the only one that increases
+	if (m_env_state == EG_ATTACK)
+	{
+		// glitch means that attack rates of EG_ATTACK_FULL or above don't
+		// increment if changed after the initial key on (where they are handled
+		// specially); nukeykt confirms this happens on OPM, OPN, OPL/OPLL
+		// at least so assuming it is true for everyone
+		if (rate < EG_ATTACK_FULL)
+			level += (~level * increment) >> 4;
+	}
+
+	// all other cases are similar
+	else
+	{
+		// just apply the increment
+		level += increment;
+
+		// clamp the final 7-bit level
+		if (level >= 0x80)
+			level = 0x7f;
+	}
+
+	// write the level back
+	m_env_attenuation = uint16_t(level << 2);
 }
 
 
@@ -875,6 +994,8 @@ void ym3526::generate(output_data *output, uint32_t numsamples)
 y8950::y8950(ymfm_interface &intf) :
 	m_address(0),
 	m_io_ddr(0),
+	m_adpcm_memconfig(0),
+	m_adpcm_address_raw{ 0, 0, 0, 0 },
 	m_fm(intf),
 	m_adpcm_b(intf)
 {
@@ -890,6 +1011,8 @@ void y8950::reset()
 	// reset the engines
 	m_fm.reset();
 	m_adpcm_b.reset();
+	m_adpcm_memconfig = 0;
+	std::fill_n(&m_adpcm_address_raw[0], 4, 0);
 }
 
 
@@ -901,7 +1024,10 @@ void y8950::save_restore(ymfm_saved_state &state)
 {
 	state.save_restore(m_address);
 	state.save_restore(m_io_ddr);
+	state.save_restore(m_adpcm_memconfig);
+	state.save_restore(m_adpcm_address_raw);
 	m_fm.save_restore(state);
+	m_adpcm_b.save_restore(state);
 }
 
 
@@ -941,7 +1067,7 @@ uint8_t y8950::read_data()
 			result = m_fm.intf().ymfm_external_read(ACCESS_IO, 1);
 			break;
 
-		case 0x09:  // ADPCM data
+		case 0x0f:  // ADPCM data
 		case 0x1a:
 			result = m_adpcm_b.read(m_address - 0x07);
 			break;
@@ -1012,6 +1138,8 @@ void y8950::write_data(uint8_t data)
 	{
 		case 0x04:  // IRQ control
 			m_fm.write(m_address, data);
+			if ((data & STATUS_ADPCM_B_EOS) != 0)
+				m_adpcm_b.clear_status(adpcm_b_channel::STATUS_EOS);
 			read_status();
 			break;
 
@@ -1020,15 +1148,35 @@ void y8950::write_data(uint8_t data)
 			break;
 
 		case 0x08:  // split FM/ADPCM-B
-			m_adpcm_b.write(m_address - 0x07, (data & 0x0f) | 0x80);
 			m_fm.write(m_address, data & 0xc0);
+
+			// bit 1 picks 64Kbit instead of 256Kbit DRAM; the Y8950 has no 8-bit
+			// DRAM access, so it is kept from the 8-bit DRAM bit of the ADPCM-B
+			// engine (Y8950 Application Manual 3-1-7, 3-1-8)
+			m_adpcm_b.write(m_address - 0x07, (data & 0x0d) | 0x80);
+
+			// if changing modes, update the addresses to account for 64Kbit vs 256Kbit
+			if ((m_adpcm_memconfig ^ data) & 0x03)
+			{
+				m_adpcm_memconfig = data & 0x03;
+				adpcm_b_rewrite_addresses();
+			}
 			break;
 
-		case 0x07:  // ADPCM-B registers
-		case 0x09:
+		case 0x09:  // ADPCM-B start and stop addresses
 		case 0x0a:
 		case 0x0b:
 		case 0x0c:
+			m_adpcm_address_raw[m_address - 0x09] = data;
+
+			// in 64Kbit mode, update the addresses after each write; else just pass through
+			if (adpcm_b_64kbit_mode())
+				adpcm_b_rewrite_addresses();
+			else
+				m_adpcm_b.write(m_address - 0x07, data);
+			break;
+
+		case 0x07:  // remaining ADPCM-B registers
 		case 0x0d:
 		case 0x0e:
 		case 0x0f:
@@ -1073,6 +1221,27 @@ void y8950::write(uint32_t offset, uint8_t data)
 			write_data(data);
 			break;
 	}
+}
+
+
+//-------------------------------------------------
+//  adpcm_b_rewrite_addresses - rewrite the start
+//  and stop addresses for the ADPCM-B engine
+//-------------------------------------------------
+
+void y8950::adpcm_b_rewrite_addresses()
+{
+	uint32_t start = m_adpcm_address_raw[0] | (m_adpcm_address_raw[1] << 8);
+	if (adpcm_b_64kbit_mode())
+		start = adpcm_b_64kbit_address(start);
+	m_adpcm_b.write(0x02, uint8_t(start));
+	m_adpcm_b.write(0x03, uint8_t(start >> 8));
+
+	uint32_t stop = m_adpcm_address_raw[2] | (m_adpcm_address_raw[3] << 8);
+	if (adpcm_b_64kbit_mode())
+		stop = adpcm_b_64kbit_address(stop);
+	m_adpcm_b.write(0x04, uint8_t(stop));
+	m_adpcm_b.write(0x05, uint8_t(stop >> 8));
 }
 
 

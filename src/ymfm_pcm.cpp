@@ -73,6 +73,10 @@ void pcm_registers::cache_channel_data(uint32_t choffs, pcm_cache &cache)
 	uint32_t fnum = ch_fnumber(choffs);
 	cache.step = ((0x400 | fnum) << (octave + 7)) >> 2;
 
+	// vibrato adds to the F-number ahead of the octave shift, so keep both
+	cache.fnum = 0x400 | fnum;
+	cache.octave = octave;
+
 	// total level is computed as a .10 value for interpolation
 	cache.total_level = ch_total_level(choffs) << 10;
 
@@ -102,11 +106,8 @@ void pcm_registers::cache_channel_data(uint32_t choffs, pcm_cache &cache)
 	static const uint8_t s_am_depth[8] = { 0, 0x14, 0x20, 0x28, 0x30, 0x40, 0x50, 0x80 };
 	cache.am_depth = s_am_depth[ch_am_depth(choffs)];
 
-	// PM LFO depth values; these are converted from the manual's cents values
-	// into f-numbers; the computations come out quite cleanly so pretty sure
-	// these are correct
-	static const uint8_t s_pm_depth[8] = { 0, 2, 3, 4, 6, 12, 24, 48 };
-	cache.pm_depth = s_pm_depth[ch_vibrato(choffs)];
+	// PM LFO depth is applied in lfo_pm_offset()
+	cache.pm_depth = ch_vibrato(choffs);
 
 	// 4-bit sustain level, but 15 means 31 so effectively 5 bits
 	cache.eg_sustain = ch_sustain_level(choffs);
@@ -125,17 +126,9 @@ void pcm_registers::cache_channel_data(uint32_t choffs, pcm_cache &cache)
 	cache.eg_rate[EG_DECAY] = effective_rate(ch_decay_rate(choffs), correction);
 	cache.eg_rate[EG_SUSTAIN] = effective_rate(ch_sustain_rate(choffs), correction);
 	cache.eg_rate[EG_RELEASE] = effective_rate(ch_release_rate(choffs), correction);
-	cache.eg_rate[EG_REVERB] = 5;
 
-	// if damping is on, override some things; essentially decay at a hardcoded
-	// rate of 48 until -12db (0x80), then at maximum rate for the rest
-	if (ch_damp(choffs) != 0)
-	{
-		cache.eg_rate[EG_DECAY] = 48;
-		cache.eg_rate[EG_SUSTAIN] = 63;
-		cache.eg_rate[EG_RELEASE] = 63;
-		cache.eg_sustain = 0x80;
-	}
+	// pseudo-reverb decays like a register value of 5, with no correction
+	cache.eg_rate[EG_REVERB] = 5 * 4;
 }
 
 
@@ -264,24 +257,24 @@ bool pcm_channel::prepare()
 void pcm_channel::clock(uint32_t env_counter)
 {
 	// clock the LFO, which is an x.18 value incremented based on the
-	// LFO speed value
-	m_lfo_counter += m_cache.lfo_step;
+	// LFO speed value; the reset bit holds it at 0, where neither AM nor
+	// PM has any effect
+	if (m_regs.ch_lfo_reset(m_choffs))
+		m_lfo_counter = 0;
+	else
+		m_lfo_counter += m_cache.lfo_step;
 
-	// clock the envelope
-	clock_envelope(env_counter);
+	// clock the envelope; the envelope generator only clocks every
+	// other sample in order to make the PCM envelopes line up with the
+	// FM envelopes (after taking into account the different FM sampling
+	// rate)
+	if (bitfield(env_counter, 0) == 0)
+		clock_envelope(env_counter >> 1);
 
 	// determine the step after applying vibrato
 	uint32_t step = m_cache.step;
 	if (m_cache.pm_depth != 0)
-	{
-		// shift the LFO by 1/4 cycle for PM so that it starts at 0
-		uint32_t lfo_shifted = m_lfo_counter + (1 << 16);
-		int32_t lfo_value = bitfield(lfo_shifted, 10, 7);
-		if (bitfield(lfo_shifted, 17) != 0)
-			lfo_value ^= 0x7f;
-		lfo_value -= 0x40;
-		step += (lfo_value * int32_t(m_cache.pm_depth)) >> 7;
-	}
+		step = ((m_cache.fnum + lfo_pm_offset()) << (m_cache.octave + 7)) >> 2;
 
 	// advance the sample step and loop as needed
 	m_curpos = m_nextpos;
@@ -460,10 +453,6 @@ void pcm_channel::start_attack()
 		return;
 	m_eg_state = EG_ATTACK;
 
-	// reset the LFO if requested
-	if (m_regs.ch_lfo_reset(m_choffs))
-		m_lfo_counter = 0;
-
 	// if the attack rate == 63 then immediately go to max attenuation
 	if (m_cache.eg_rate[EG_ATTACK] == 63)
 		m_env_attenuation = 0;
@@ -487,6 +476,34 @@ void pcm_channel::start_release()
 
 
 //-------------------------------------------------
+//  lfo_pm_offset - return the offset that vibrato
+//  adds to the F-number at this point of the LFO
+//-------------------------------------------------
+
+int32_t pcm_channel::lfo_pm_offset() const
+{
+	// an LFO cycle has 64 steps: the magnitude goes from 0 to 15 and back
+	// to 0, first with a positive sign and then with a negative one
+	uint32_t lfo_step = bitfield(m_lfo_counter, 12, 6);
+	uint32_t offset = bitfield(lfo_step, 0, 4);
+	if (bitfield(lfo_step, 4) != 0)
+		offset ^= 0xf;
+
+	// scale by the depth; bit 9 of the F-number adds another half, while the
+	// lower bits make no difference; the depths, and the truncation at each
+	// stage, reproduce the values measured on a real YMF278B
+	static const uint8_t s_pm_scale[8] = { 0, 3, 2, 3, 2, 4, 4, 4 };
+	static const uint8_t s_pm_shift[8] = { 0, 4, 3, 3, 2, 2, 1, 0 };
+	offset = (offset * s_pm_scale[m_cache.pm_depth]) >> 2;
+	if (bitfield(m_cache.fnum, 9) != 0)
+		offset += offset >> 1;
+	offset = (offset << 2) >> s_pm_shift[m_cache.pm_depth];
+
+	return (bitfield(lfo_step, 5) != 0) ? -int32_t(offset) : int32_t(offset);
+}
+
+
+//-------------------------------------------------
 //  clock_envelope - clock the envelope generator
 //-------------------------------------------------
 
@@ -502,6 +519,16 @@ void pcm_channel::clock_envelope(uint32_t env_counter)
 
 	// fetch the appropriate 6-bit rate value from the cache
 	uint32_t rate = m_cache.eg_rate[m_eg_state];
+
+	// damping overrides the rate: an attack stops where it is, and any other
+	// state decays at a hardcoded rate of 48 until -12dB (0x80), then at
+	// maximum rate for the rest
+	if (m_regs.ch_damp(m_choffs))
+	{
+		if (m_eg_state == EG_ATTACK)
+			return;
+		rate = (m_env_attenuation < 0x80) ? 48 : 63;
+	}
 
 	// compute the rate shift value; this is the shift needed to
 	// apply to the env_counter such that it becomes a 5.11 fixed
@@ -612,10 +639,15 @@ void pcm_engine::save_restore(ymfm_saved_state &state)
 {
 	// save our data
 	state.save_restore(m_env_counter);
+	m_regs.save_restore(state);
 
 	// save channel state
 	for (int chnum = 0; chnum < CHANNELS; chnum++)
 		m_channel[chnum]->save_restore(state);
+
+	// invalidate any caches
+	if (!state.saving())
+		m_modified_channels = ALL_CHANNELS;
 }
 
 
@@ -640,16 +672,13 @@ void pcm_engine::clock(uint32_t chanmask)
 		m_modified_channels = m_prepare_count = 0;
 	}
 
-	// increment the envelope counter; the envelope generator
-	// only clocks every other sample in order to make the PCM
-	// envelopes line up with the FM envelopes (after taking into
-	// account the different FM sampling rate)
+	// increment the envelope counter
 	m_env_counter++;
 
 	// now update the state of all the channels and operators
 	for (int chnum = 0; chnum < CHANNELS; chnum++)
 		if (bitfield(chanmask, chnum))
-			m_channel[chnum]->clock(m_env_counter >> 1);
+			m_channel[chnum]->clock(m_env_counter);
 }
 
 
@@ -704,7 +733,14 @@ void pcm_engine::write(uint32_t regnum, uint8_t data)
 
 	// however, process keyons immediately
 	if (regnum >= 0x68 && regnum <= 0x7f)
+	{
 		m_channel[regnum - 0x68]->keyonoff(bitfield(data, 7));
+
+		// reset the LFO here as well, in case the bit is cleared again
+		// before the next clock
+		if (bitfield(data, 5) != 0)
+			m_channel[regnum - 0x68]->reset_lfo();
+	}
 
 	// and also wavetable writes
 	else if (regnum >= 0x08 && regnum <= 0x1f)

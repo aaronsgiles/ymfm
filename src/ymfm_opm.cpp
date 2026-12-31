@@ -106,6 +106,9 @@ void opm_registers::save_restore(ymfm_saved_state &state)
 	state.save_restore(m_noise_state);
 	state.save_restore(m_noise_lfo);
 	state.save_restore(m_regdata);
+
+	// the noise waveform is filled in as the LFO runs
+	state.save_restore(m_lfo_waveform[3]);
 }
 
 
@@ -170,7 +173,7 @@ bool opm_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint3
 //  computations
 //-------------------------------------------------
 
-int32_t opm_registers::clock_noise_and_lfo()
+int32_t opm_registers::clock_noise_and_lfo(uint32_t hold_lfo)
 {
 	// base noise frequency is measured at 2x 1/2 FM frequency; this
 	// means each tick counts as two steps against the noise counter
@@ -200,7 +203,7 @@ int32_t opm_registers::clock_noise_and_lfo()
 
 	// bit 1 of the test register is officially undocumented but has been
 	// discovered to hold the LFO in reset while active
-	if (lfo_reset())
+	if (hold_lfo)
 		m_lfo_counter = 0;
 
 	// now pull out the non-fractional LFO value
@@ -251,6 +254,19 @@ uint32_t opm_registers::lfo_am_offset(uint32_t choffs) const
 
 
 //-------------------------------------------------
+//  opm_detune2_delta - return the coarse detune
+//  (DT2) delta, in 1/64ths of a semitone
+//-------------------------------------------------
+
+static int32_t opm_detune2_delta(uint32_t detune2)
+{
+	// table uses cents value from manual, converted into 1/64ths
+	static const int16_t s_detune2_delta[4] = { 0, (600*64+50)/100, (781*64+50)/100, (950*64+50)/100 };
+	return s_detune2_delta[detune2];
+}
+
+
+//-------------------------------------------------
 //  cache_operator_data - fill the operator cache
 //  with prefetched data
 //-------------------------------------------------
@@ -268,9 +284,14 @@ void opm_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 	//     BBBCCCCFFFFFF
 	//     ^^^^^
 	//
-	// the 5-bit keycode is just the top 5 bits (block + top 2 bits
-	// of the key code)
-	uint32_t keycode = bitfield(block_freq, 8, 5);
+	// the 5-bit keycode is the top 5 bits (block + top 2 bits of the key
+	// code) of the frequency after DT2 is added; to add it, remove the gaps
+	// in the key code, which leaves 3 semitones (192 counts) per keycode
+	//
+	// QUESTION: Nuked-OPM takes the keycode after the LFO PM is added as
+	// well; is that audible?
+	uint32_t eff_freq = block_freq - (bitfield(block_freq, 8, 5) << 6) + opm_detune2_delta(op_detune2(opoffs));
+	uint32_t keycode = std::min<uint32_t>(eff_freq / 192, 31);
 
 	// detune adjustment
 	cache.detune = detune_adjustment(op_detune(opoffs), keycode);
@@ -313,10 +334,8 @@ uint32_t opm_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, opd
 	// OPM logic is rather unique here, due to extra detune
 	// and the use of key codes (not to be confused with keycode)
 
-	// start with coarse detune delta; table uses cents value from
-	// manual, converted into 1/64ths
-	static const int16_t s_detune2_delta[4] = { 0, (600*64+50)/100, (781*64+50)/100, (950*64+50)/100 };
-	int32_t delta = s_detune2_delta[op_detune2(opoffs)];
+	// start with coarse detune delta
+	int32_t delta = opm_detune2_delta(op_detune2(opoffs));
 
 	// add in the PM delta
 	uint32_t pm_sensitivity = ch_lfo_pm_sens(choffs);
@@ -391,6 +410,112 @@ std::string opm_registers::log_keyon(uint32_t choffs, uint32_t opoffs)
 
 
 //*********************************************************
+//  OPP REGISTERS
+//*********************************************************
+
+//-------------------------------------------------
+//  reset - reset to initial state
+//-------------------------------------------------
+
+void opp_registers::reset()
+{
+	opm_registers::reset();
+	std::fill_n(&m_ramp_counter[0], CHANNELS, 0);
+	std::fill_n(&m_total_level[0], OPERATORS, 0);
+}
+
+
+//-------------------------------------------------
+//  save_restore - save or restore the data
+//-------------------------------------------------
+
+void opp_registers::save_restore(ymfm_saved_state &state)
+{
+	opm_registers::save_restore(state);
+	state.save_restore(m_ramp_counter);
+	state.save_restore(m_total_level);
+}
+
+
+//-------------------------------------------------
+//  write - handle writes to the register array
+//-------------------------------------------------
+
+bool opp_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint32_t &opmask)
+{
+	// while the fill bit is set, the per-channel and per-operator registers
+	// only take FF
+	if (register_fill() && (index < 0x08 || index >= 0x20))
+		data = 0xff;
+
+	bool result = opm_registers::write(index, data, channel, opmask);
+
+	// setting the fill bit overwrites the registers, and they stay that way when
+	// it is cleared; the total levels ramp to 7F, since FF has the ramp bit set
+	if (index == 0x09 && register_fill())
+	{
+		std::fill_n(&m_regdata[0x00], 0x08, 0xff);
+		std::fill_n(&m_regdata[0x20], REGISTERS - 0x20, 0xff);
+	}
+
+	// without the ramp, a new total level applies at once
+	if ((index & 0xe0) == 0x60 && !op_ramp_enable(index & 0x1f))
+		m_total_level[index & 0x1f] = op_total_level(index & 0x1f) << 3;
+
+	return result;
+}
+
+
+//-------------------------------------------------
+//  clock_total_level - clock the total level
+//  ramps, returning true if any level changed
+//-------------------------------------------------
+
+bool opp_registers::clock_total_level()
+{
+	bool changed = false;
+	for (uint32_t choffs = 0; choffs < CHANNELS; choffs++)
+	{
+		// each channel takes a step every (speed + 1) samples; the counter is
+		// compared for equality, so it goes all the way around if the speed is
+		// set below it
+		if (m_ramp_counter[choffs]++ != ch_ramp_speed(choffs))
+			continue;
+		m_ramp_counter[choffs] = 0;
+
+		// a step is 1/8 of a total level; the chip only compares the integer
+		// parts, so a level coming down stops 7/8 above its target
+		for (uint32_t opoffs = choffs; opoffs < OPERATORS; opoffs += CHANNELS)
+			if (op_ramp_enable(opoffs))
+			{
+				uint32_t current = m_total_level[opoffs] >> 3;
+				uint32_t target = op_total_level(opoffs);
+				if (current != target)
+				{
+					m_total_level[opoffs] += (current < target) ? 1 : -1;
+					changed = true;
+				}
+			}
+	}
+	return changed;
+}
+
+
+//-------------------------------------------------
+//  cache_operator_data - fill the operator cache
+//  with prefetched data
+//-------------------------------------------------
+
+void opp_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata_cache &cache)
+{
+	// same as OPM, except that the total level is where its ramp has got to
+	opm_registers::cache_operator_data(choffs, opoffs, cache);
+	cache.total_level = m_total_level[opoffs];
+}
+
+
+
+//*********************************************************
 //  YM2151
 //*********************************************************
 
@@ -398,8 +523,7 @@ std::string opm_registers::log_keyon(uint32_t choffs, uint32_t opoffs)
 //  ym2151 - constructor
 //-------------------------------------------------
 
-ym2151::ym2151(ymfm_interface &intf, opm_variant variant) :
-	m_variant(variant),
+ym2151::ym2151(ymfm_interface &intf) :
 	m_address(0),
 	m_fm(intf)
 {
@@ -531,6 +655,157 @@ void ym2151::generate(output_data *output, uint32_t numsamples)
 		m_fm.output(output->clear(), 0, 32767, fm_engine::ALL_CHANNELS);
 
 		// YM2151 uses an external DAC (YM3012) with mantissa/exponent format
+		// convert to 10.3 floating point value and back to simulate truncation
+		output->roundtrip_fp();
+	}
+}
+
+
+
+//*********************************************************
+//  YM2164
+//*********************************************************
+
+//-------------------------------------------------
+//  ym2164 - constructor
+//-------------------------------------------------
+
+ym2164::ym2164(ymfm_interface &intf) :
+	m_address(0),
+	m_fm(intf)
+{
+}
+
+
+//-------------------------------------------------
+//  reset - reset the system
+//-------------------------------------------------
+
+void ym2164::reset()
+{
+	// reset the engines
+	m_fm.reset();
+}
+
+
+//-------------------------------------------------
+//  save_restore - save or restore the data
+//-------------------------------------------------
+
+void ym2164::save_restore(ymfm_saved_state &state)
+{
+	m_fm.save_restore(state);
+	state.save_restore(m_address);
+}
+
+
+//-------------------------------------------------
+//  read_status - read the status register
+//-------------------------------------------------
+
+uint8_t ym2164::read_status()
+{
+	uint8_t result = m_fm.status();
+	if (m_fm.intf().ymfm_is_busy())
+		result |= fm_engine::STATUS_BUSY;
+	return result;
+}
+
+
+//-------------------------------------------------
+//  read - handle a read from the device
+//-------------------------------------------------
+
+uint8_t ym2164::read(uint32_t offset)
+{
+	uint8_t result = 0xff;
+	switch (offset & 1)
+	{
+		case 0: // data port (unused)
+			debug::log_unexpected_read_write("Unexpected read from YM2164 offset %d\n", offset & 3);
+			break;
+
+		case 1: // status port, YM2203 compatible
+			result = read_status();
+			break;
+	}
+	return result;
+}
+
+
+//-------------------------------------------------
+//  write_address - handle a write to the address
+//  register
+//-------------------------------------------------
+
+void ym2164::write_address(uint8_t data)
+{
+	// just set the address
+	m_address = data;
+}
+
+
+//-------------------------------------------------
+//  write - handle a write to the register
+//  interface
+//-------------------------------------------------
+
+void ym2164::write_data(uint8_t data)
+{
+	// write the FM register
+	m_fm.write(m_address, data);
+
+	// special cases
+	if (m_address == 0x1b)
+	{
+		// writes to register 0x1B send the upper 2 bits to the output lines
+		m_fm.intf().ymfm_external_write(ACCESS_IO, 0, data >> 6);
+	}
+
+	// mark busy for a bit
+	m_fm.intf().ymfm_set_busy_end(32 * m_fm.clock_prescale());
+}
+
+
+//-------------------------------------------------
+//  write - handle a write to the register
+//  interface
+//-------------------------------------------------
+
+void ym2164::write(uint32_t offset, uint8_t data)
+{
+	switch (offset & 1)
+	{
+		case 0: // address port
+			write_address(data);
+			break;
+
+		case 1: // data port
+			write_data(data);
+			break;
+	}
+}
+
+
+//-------------------------------------------------
+//  generate - generate one sample of sound
+//-------------------------------------------------
+
+void ym2164::generate(output_data *output, uint32_t numsamples)
+{
+	for (uint32_t samp = 0; samp < numsamples; samp++, output++)
+	{
+		// the total levels are cached, so refresh them when a ramp moves one
+		if (m_fm.regs().clock_total_level())
+			m_fm.invalidate_caches();
+
+		// clock the system
+		m_fm.clock(fm_engine::ALL_CHANNELS);
+
+		// update the FM content; full 14-bit with no intermediate clipping, as on OPM
+		m_fm.output(output->clear(), 0, 32767, fm_engine::ALL_CHANNELS);
+
+		// the output has the same mantissa/exponent format as the YM2151's;
 		// convert to 10.3 floating point value and back to simulate truncation
 		output->roundtrip_fp();
 	}

@@ -177,6 +177,9 @@ void opz_registers::save_restore(ymfm_saved_state &state)
 	state.save_restore(m_noise_lfo);
 	state.save_restore(m_regdata);
 	state.save_restore(m_phase_substep);
+
+	// the noise waveform is filled in as the LFO runs
+	state.save_restore(m_lfo_waveform[3]);
 }
 
 
