@@ -380,6 +380,7 @@ fm_operator<RegisterType>::fm_operator(fm_engine_base<RegisterType> &owner, uint
 	m_ssg_direction(0),
 	m_key_state(0),
 	m_keyon_live(0),
+	m_attack_started(false),
 	m_regs(owner.regs()),
 	m_owner(owner)
 {
@@ -400,6 +401,7 @@ void fm_operator<RegisterType>::reset()
 	m_ssg_direction = 0;
 	m_key_state = 0;
 	m_keyon_live = 0;
+	m_attack_started = false;
 }
 
 
@@ -549,7 +551,11 @@ void fm_operator<RegisterType>::start_attack(bool is_restart)
 	// (but not when due to an SSG-EG restart except in certain cases
 	// managed directly by the SSG-EG code)
 	if (!is_restart)
-		m_phase = 0;
+	{
+		m_attack_started = true;
+		if (!m_regs.op_phase_sync(m_opoffs))
+			m_phase = 0;
+	}
 
 	// if the attack rate >= EG_ATTACK_FULL then immediately go to max attenuation
 	if (m_cache.eg_rate[EG_ATTACK] >= EG_ATTACK_FULL)
@@ -888,9 +894,22 @@ void fm_channel<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
 	m_feedback[0] = m_feedback[1];
 	m_feedback[1] = m_feedback_in;
 
-	for (uint32_t opnum = 0; opnum < m_op.size(); opnum++)
-		if (m_op[opnum] != nullptr)
-			m_op[opnum]->clock(env_counter, lfo_raw_pm);
+	// on the OPLL, the two operators leave DP and start their attacks at
+	// different times, but the start of the carrier's attack resets the phase
+	// of both; the carrier is clocked first so that they reset together
+	if (RegisterType::EG_HAS_DEPRESS)
+	{
+		m_op[1]->clock(env_counter, lfo_raw_pm);
+		if (m_op[1]->take_attack_started() && m_regs.op_phase_sync(m_op[0]->opoffs()))
+			m_op[0]->reset_phase();
+		m_op[0]->clock(env_counter, lfo_raw_pm);
+	}
+	else
+	{
+		for (uint32_t opnum = 0; opnum < m_op.size(); opnum++)
+			if (m_op[opnum] != nullptr)
+				m_op[opnum]->clock(env_counter, lfo_raw_pm);
+	}
 
 /*
 useful temporary code for envelope debugging
@@ -1501,7 +1520,7 @@ void fm_engine_base<RegisterType>::update_timer(uint32_t tnum, uint32_t enable, 
 	if (enable && !m_timer_running[tnum])
 	{
 		// period comes from the registers, and is different for each
-		uint32_t period = (tnum == 0) ? (1024 - m_regs.timer_a_value()) : 16 * (256 - m_regs.timer_b_value());
+		uint32_t period = (tnum == 0) ? (1024 - m_regs.timer_a_value()) : m_regs.timer_b_prescale() * (256 - m_regs.timer_b_value());
 
 		// caller can also specify a delta to account for other effects
 		period += delta_clocks;
@@ -1611,9 +1630,9 @@ void fm_engine_base<RegisterType>::engine_mode_write(uint8_t data)
 		set_reset_status(0, reset_mask);
 
 		// load timers; note that timer B gets a small negative adjustment because
-		// the *16 multiplier is free-running, so the first tick of the clock
+		// the prescaler is free-running, so the first tick of the clock
 		// is a bit shorter
-		update_timer(1, m_regs.load_timer_b(), -(m_total_clocks & 15));
+		update_timer(1, m_regs.load_timer_b(), -int32_t(m_total_clocks & (m_regs.timer_b_prescale() - 1)));
 		update_timer(0, m_regs.load_timer_a(), 0);
 	}
 }

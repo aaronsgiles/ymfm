@@ -470,6 +470,10 @@ public:
 	uint32_t op_release_rate(uint32_t opoffs) const  { return instopbyte(0x06, 0, 4, opoffs); }
 	uint32_t op_volume(uint32_t opoffs) const        { return byte(0x30, 4 * bitfield(~opoffs, 0), 4, opoffs >> 1); }
 
+	// a modulator's phase is reset by its carrier's attack instead of its own;
+	// in rhythm mode, the operators of channels 7 and 8 are separate instruments
+	uint32_t op_phase_sync(uint32_t opoffs) const    { return bitfield(opoffs, 0) == 0 && !(rhythm_enable() && (opoffs >> 1) >= 7); }
+
 private:
 	// return a bitfield extracted from a byte
 	uint32_t byte(uint32_t offset, uint32_t start, uint32_t count, uint32_t extra_offset = 0) const
