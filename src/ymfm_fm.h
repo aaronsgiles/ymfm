@@ -118,6 +118,8 @@ public:
 	//      bool MODULATOR_DELAY: True if the modulator is delayed by 1 sample (OPL pre-OPL3)
 	//     uint32_t CYMBAL_PHASE: The phase of the top cymbal within each half of the waveform (OPL3+ differs)
 	//  uint32_t MODE_WRITE_DELAY: Master clocks before a mode register write takes effect
+	//     bool TOTAL_LEVEL_RAMP: True if the total levels can ramp to a new value (OPP/OPZ)
+	// uint32_t TOTAL_LEVEL_RAMP_STOP: How far above a lower total level its ramp stops, in 1/8 steps (OPP; a real YM2414 reaches it)
 	//
 	static constexpr bool DYNAMIC_OPS = false;
 	static constexpr bool EG_HAS_DEPRESS = false;
@@ -127,6 +129,8 @@ public:
 	static constexpr bool MODULATOR_DELAY = false;
 	static constexpr uint32_t CYMBAL_PHASE = 0x100;
 	static constexpr uint32_t MODE_WRITE_DELAY = 0;
+	static constexpr bool TOTAL_LEVEL_RAMP = false;
+	static constexpr uint32_t TOTAL_LEVEL_RAMP_STOP = 0;
 
 	// system-wide register defaults
 	uint32_t status_mask() const                     { return 0; } // OPL only
@@ -136,10 +140,15 @@ public:
 	uint32_t timer_b_prescale() const                { return 16; } // 32 on OPP
 	uint32_t rhythm_enable() const                   { return 0; } // OPL only
 
+	// per-channel register defaults
+	uint32_t ch_ramp_speed(uint32_t) const           { return 0; } // OPP/OPZ only
+
 	// per-operator register defaults
 	uint32_t op_ssg_eg_enable(uint32_t opoffs) const { return 0; } // OPN(A) only
 	uint32_t op_ssg_eg_mode(uint32_t opoffs) const   { return 0; } // OPN(A) only
 	uint32_t op_phase_sync(uint32_t opoffs) const    { return 0; } // OPLL only
+	uint32_t op_ramp_enable(uint32_t) const          { return 0; } // OPP/OPZ only
+	uint32_t op_total_level(uint32_t) const          { return 0; } // all but the OPLL
 
 protected:
 	// helper to encode four operator numbers into a 32-bit value in the
@@ -232,6 +241,16 @@ public:
 	// reset the phase from outside, for operators with op_phase_sync()
 	void reset_phase() { m_phase = 0; }
 
+	// apply a new total level at once, unless it is to be ramped to
+	void update_total_level()
+	{
+		if (!m_regs.op_ramp_enable(m_opoffs))
+			m_total_level = uint16_t(m_regs.op_total_level(m_opoffs) << 3);
+	}
+
+	// step the total level's ramp
+	void clock_total_level();
+
 	// return a reference to our registers
 	RegisterType &regs() const { return m_regs; }
 
@@ -272,6 +291,7 @@ private:
 	uint32_t m_opoffs;                     // operator offset in registers
 	uint32_t m_phase;                      // current phase value (10.10 format)
 	uint16_t m_env_attenuation;            // computed envelope attenuation (4.6 format)
+	uint16_t m_total_level;                // where the total level's ramp has got to (7.3 format; TOTAL_LEVEL_RAMP only)
 	envelope_state m_env_state;            // current envelope state
 	uint8_t m_ssg_direction;               // SSG-EG direction, flipped by the alternating modes (bit 0)
 	uint8_t m_key_state;                   // current key state: on or off (bit 0)
@@ -332,6 +352,9 @@ public:
 	// master clocking function
 	void clock(uint32_t env_counter, int32_t lfo_raw_pm);
 
+	// clock the total level ramps
+	void clock_total_level();
+
 	// specific 2-operator and 4-operator output handlers
 	void output_2op(output_data &output, uint32_t rshift, int32_t clipmax) const;
 	void output_4op(output_data &output, uint32_t rshift, int32_t clipmax) const;
@@ -381,6 +404,7 @@ private:
 
 	// internal state
 	uint32_t m_choffs;                     // channel offset in registers
+	uint8_t m_ramp_counter;                // samples since the last step of the ramps (TOTAL_LEVEL_RAMP only)
 	int16_t m_feedback[2];                 // feedback memory for operator 1
 	mutable int16_t m_feedback_in;         // next input value for op 1 feedback (set in output)
 	std::array<fm_operator<RegisterType> *, 4> m_op; // up to 4 operators

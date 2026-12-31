@@ -142,6 +142,7 @@ public:
 	static constexpr uint32_t EG_CLOCK_DIVIDER = 3;
 	static constexpr bool EG_HAS_REVERB = true;
 	static constexpr uint32_t CSM_TRIGGER_MASK = ALL_CHANNELS;
+	static constexpr bool TOTAL_LEVEL_RAMP = true;
 	static constexpr uint32_t REG_MODE = 0x14;
 	static constexpr uint8_t STATUS_TIMERA = 0x01;
 	static constexpr uint8_t STATUS_TIMERB = 0x02;
@@ -180,9 +181,6 @@ public:
 
 	// clock the noise and LFO, if present, returning LFO PM value
 	int32_t clock_noise_and_lfo();
-
-	// clock the total level ramps, returning true if any level changed
-	bool clock_total_level();
 
 	// return the AM offset from LFO for the given channel
 	uint32_t lfo_am_offset(uint32_t choffs) const;
@@ -286,8 +284,6 @@ protected:
 	uint16_t m_phase_substep[OPERATORS];  // phase substep for fixed frequency
 	int16_t m_lfo_waveform[4][LFO_WAVEFORM_LENGTH]; // LFO waveforms; AM in low 8, PM in upper 8
 	uint16_t m_waveform[WAVEFORMS][WAVEFORM_LENGTH]; // waveforms
-	uint8_t m_ramp_counter[CHANNELS];     // total level ramp counters
-	uint32_t m_total_level[OPERATORS];    // current total levels * 8
 };
 
 

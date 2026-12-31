@@ -376,6 +376,7 @@ fm_operator<RegisterType>::fm_operator(fm_engine_base<RegisterType> &owner, uint
 	m_opoffs(opoffs),
 	m_phase(0),
 	m_env_attenuation(EG_MAX),
+	m_total_level(0),
 	m_env_state(EG_RELEASE),
 	m_ssg_direction(0),
 	m_key_state(0),
@@ -397,6 +398,7 @@ void fm_operator<RegisterType>::reset()
 	// reset our data
 	m_phase = 0;
 	m_env_attenuation = EG_MAX;
+	m_total_level = 0;
 	m_env_state = EG_RELEASE;
 	m_ssg_direction = 0;
 	m_key_state = 0;
@@ -418,6 +420,8 @@ void fm_operator<RegisterType>::save_restore(ymfm_saved_state &state)
 	state.save_restore(m_ssg_direction);
 	state.save_restore(m_key_state);
 	state.save_restore(m_keyon_live);
+	if (RegisterType::TOTAL_LEVEL_RAMP)
+		state.save_restore(m_total_level);
 }
 
 
@@ -430,6 +434,8 @@ bool fm_operator<RegisterType>::prepare()
 {
 	// cache the data
 	m_regs.cache_operator_data(m_choffs, m_opoffs, m_cache);
+	if (RegisterType::TOTAL_LEVEL_RAMP)
+		m_cache.total_level = m_total_level;
 
 	// clock the key state
 	clock_keystate(uint32_t(m_keyon_live != 0));
@@ -463,6 +469,23 @@ void fm_operator<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
 
 	// clock the phase
 	clock_phase(lfo_raw_pm);
+}
+
+
+//-------------------------------------------------
+//  clock_total_level - step the total level's
+//  ramp by 1/8 of a total level
+//-------------------------------------------------
+
+template<class RegisterType>
+void fm_operator<RegisterType>::clock_total_level()
+{
+	uint32_t target = m_regs.op_total_level(m_opoffs) << 3;
+	if (m_total_level < target)
+		m_total_level++;
+	else if (m_total_level > target + RegisterType::TOTAL_LEVEL_RAMP_STOP)
+		m_total_level--;
+	m_cache.total_level = m_total_level;
 }
 
 
@@ -811,6 +834,7 @@ uint32_t fm_operator<RegisterType>::envelope_attenuation(uint32_t am_offset) con
 template<class RegisterType>
 fm_channel<RegisterType>::fm_channel(fm_engine_base<RegisterType> &owner, uint32_t choffs) :
 	m_choffs(choffs),
+	m_ramp_counter(0),
 	m_feedback{ 0, 0 },
 	m_feedback_in(0),
 	m_op{ nullptr, nullptr, nullptr, nullptr },
@@ -828,6 +852,7 @@ template<class RegisterType>
 void fm_channel<RegisterType>::reset()
 {
 	// reset our data
+	m_ramp_counter = 0;
 	m_feedback[0] = m_feedback[1] = 0;
 	m_feedback_in = 0;
 }
@@ -840,6 +865,8 @@ void fm_channel<RegisterType>::reset()
 template<class RegisterType>
 void fm_channel<RegisterType>::save_restore(ymfm_saved_state &state)
 {
+	if (RegisterType::TOTAL_LEVEL_RAMP)
+		state.save_restore(m_ramp_counter);
 	state.save_restore(m_feedback[0]);
 	state.save_restore(m_feedback[1]);
 	state.save_restore(m_feedback_in);
@@ -927,6 +954,26 @@ if (m_choffs == 0x101)
 printf(" -- ");
 }
 */
+}
+
+
+//-------------------------------------------------
+//  clock_total_level - clock the total level
+//  ramps of all operators
+//-------------------------------------------------
+
+template<class RegisterType>
+void fm_channel<RegisterType>::clock_total_level()
+{
+	// the ramps take a step every (speed + 1) samples; the counter is compared
+	// for equality, so it goes all the way around if the speed is set below it
+	if (m_ramp_counter++ != m_regs.ch_ramp_speed(m_choffs))
+		return;
+	m_ramp_counter = 0;
+
+	for (uint32_t opnum = 0; opnum < m_op.size(); opnum++)
+		if (m_op[opnum] != nullptr)
+			m_op[opnum]->clock_total_level();
 }
 
 
@@ -1350,7 +1397,11 @@ uint32_t fm_engine_base<RegisterType>::clock(uint32_t chanmask)
 	// now update the state of all the channels and operators
 	for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
 		if (bitfield(chanmask, chnum))
+		{
+			if (RegisterType::TOTAL_LEVEL_RAMP)
+				m_channel[chnum]->clock_total_level();
 			m_channel[chnum]->clock(m_env_counter, lfo_raw_pm);
+		}
 
 	// return the envelope counter as it is used to clock ADPCM-A
 	return m_env_counter;
@@ -1473,6 +1524,12 @@ void fm_engine_base<RegisterType>::write(uint16_t regnum, uint8_t data)
 			m_channel[8]->keyonoff(bitfield(keyon_opmask, 2) | (bitfield(keyon_opmask, 1) << 1), KEYON_RHYTHM, 8);
 		}
 	}
+
+	// a total level written without the ramp applies now rather than at the next
+	// prepare, as a second write may turn the ramp on before that
+	if (RegisterType::TOTAL_LEVEL_RAMP)
+		for (auto &op : m_operator)
+			op->update_total_level();
 }
 
 

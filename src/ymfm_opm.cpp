@@ -414,30 +414,6 @@ std::string opm_registers::log_keyon(uint32_t choffs, uint32_t opoffs)
 //*********************************************************
 
 //-------------------------------------------------
-//  reset - reset to initial state
-//-------------------------------------------------
-
-void opp_registers::reset()
-{
-	opm_registers::reset();
-	std::fill_n(&m_ramp_counter[0], CHANNELS, 0);
-	std::fill_n(&m_total_level[0], OPERATORS, 0);
-}
-
-
-//-------------------------------------------------
-//  save_restore - save or restore the data
-//-------------------------------------------------
-
-void opp_registers::save_restore(ymfm_saved_state &state)
-{
-	opm_registers::save_restore(state);
-	state.save_restore(m_ramp_counter);
-	state.save_restore(m_total_level);
-}
-
-
-//-------------------------------------------------
 //  write - handle writes to the register array
 //-------------------------------------------------
 
@@ -457,60 +433,7 @@ bool opp_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint3
 		std::fill_n(&m_regdata[0x00], 0x08, 0xff);
 		std::fill_n(&m_regdata[0x20], REGISTERS - 0x20, 0xff);
 	}
-
-	// without the ramp, a new total level applies at once
-	if ((index & 0xe0) == 0x60 && !op_ramp_enable(index & 0x1f))
-		m_total_level[index & 0x1f] = op_total_level(index & 0x1f) << 3;
-
 	return result;
-}
-
-
-//-------------------------------------------------
-//  clock_total_level - clock the total level
-//  ramps, returning true if any level changed
-//-------------------------------------------------
-
-bool opp_registers::clock_total_level()
-{
-	bool changed = false;
-	for (uint32_t choffs = 0; choffs < CHANNELS; choffs++)
-	{
-		// each channel takes a step every (speed + 1) samples; the counter is
-		// compared for equality, so it goes all the way around if the speed is
-		// set below it
-		if (m_ramp_counter[choffs]++ != ch_ramp_speed(choffs))
-			continue;
-		m_ramp_counter[choffs] = 0;
-
-		// a step is 1/8 of a total level; the chip only compares the integer
-		// parts, so a level coming down stops 7/8 above its target
-		for (uint32_t opoffs = choffs; opoffs < OPERATORS; opoffs += CHANNELS)
-			if (op_ramp_enable(opoffs))
-			{
-				uint32_t current = m_total_level[opoffs] >> 3;
-				uint32_t target = op_total_level(opoffs);
-				if (current != target)
-				{
-					m_total_level[opoffs] += (current < target) ? 1 : -1;
-					changed = true;
-				}
-			}
-	}
-	return changed;
-}
-
-
-//-------------------------------------------------
-//  cache_operator_data - fill the operator cache
-//  with prefetched data
-//-------------------------------------------------
-
-void opp_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata_cache &cache)
-{
-	// same as OPM, except that the total level is where its ramp has got to
-	opm_registers::cache_operator_data(choffs, opoffs, cache);
-	cache.total_level = m_total_level[opoffs];
 }
 
 
@@ -795,10 +718,6 @@ void ym2164::generate(output_data *output, uint32_t numsamples)
 {
 	for (uint32_t samp = 0; samp < numsamples; samp++, output++)
 	{
-		// the total levels are cached, so refresh them when a ramp moves one
-		if (m_fm.regs().clock_total_level())
-			m_fm.invalidate_caches();
-
 		// clock the system
 		m_fm.clock(fm_engine::ALL_CHANNELS);
 
