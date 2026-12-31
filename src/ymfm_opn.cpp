@@ -1886,6 +1886,7 @@ void ym2610::save_restore(ymfm_saved_state &state)
 	state.save_restore(m_address);
 	state.save_restore(m_eos_status);
 	state.save_restore(m_flag_mask);
+	state.save_restore(m_last_fm.data);
 
 	m_fm.save_restore(state);
 	m_ssg.save_restore(state);
