@@ -278,11 +278,20 @@ public:
 	static constexpr bool TOTAL_LEVEL_RAMP = true;
 	static constexpr uint32_t TOTAL_LEVEL_RAMP_STOP = 7;
 
+	// reset to initial state
+	void reset();
+
+	// save/restore
+	void save_restore(ymfm_saved_state &state);
+
 	// handle writes to the register array
 	bool write(uint16_t index, uint8_t data, uint32_t &chan, uint32_t &opmask);
 
 	// clock the noise and LFO, returning LFO PM value
 	int32_t clock_noise_and_lfo() { return opm_registers::clock_noise_and_lfo(lfo_reset()); }
+
+	// caching helpers
+	void cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata_cache &cache);
 
 	// system-wide registers
 	uint32_t test() const                            { return byte(0x09, 0, 8); }
@@ -296,6 +305,12 @@ public:
 
 	// per-operator registers
 	uint32_t op_ramp_enable(uint32_t opoffs) const   { return byte(0x60, 7, 1, opoffs); }
+	uint32_t op_ramp_level(uint32_t opoffs) const    { return m_total_level[opoffs]; }
+	void set_op_ramp_level(uint32_t opoffs, uint32_t level) { m_total_level[opoffs] = uint16_t(level); }
+
+private:
+	// internal state
+	uint16_t m_total_level[OPERATORS];    // where the ramps of the total levels have got to (7.3 format)
 };
 
 

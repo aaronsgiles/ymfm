@@ -147,8 +147,9 @@ public:
 	uint32_t op_ssg_eg_enable(uint32_t opoffs) const { return 0; } // OPN(A) only
 	uint32_t op_ssg_eg_mode(uint32_t opoffs) const   { return 0; } // OPN(A) only
 	uint32_t op_phase_sync(uint32_t opoffs) const    { return 0; } // OPLL only
-	uint32_t op_ramp_enable(uint32_t) const          { return 0; } // OPP/OPZ only
 	uint32_t op_total_level(uint32_t) const          { return 0; } // all but the OPLL
+	uint32_t op_ramp_level(uint32_t) const           { return 0; } // OPP/OPZ only
+	void set_op_ramp_level(uint32_t, uint32_t)       { }           // OPP/OPZ only
 
 protected:
 	// helper to encode four operator numbers into a 32-bit value in the
@@ -241,13 +242,6 @@ public:
 	// reset the phase from outside, for operators with op_phase_sync()
 	void reset_phase() { m_phase = 0; }
 
-	// apply a new total level at once, unless it is to be ramped to
-	void update_total_level()
-	{
-		if (!m_regs.op_ramp_enable(m_opoffs))
-			m_total_level = uint16_t(m_regs.op_total_level(m_opoffs) << 3);
-	}
-
 	// step the total level's ramp
 	void clock_total_level();
 
@@ -291,7 +285,6 @@ private:
 	uint32_t m_opoffs;                     // operator offset in registers
 	uint32_t m_phase;                      // current phase value (10.10 format)
 	uint16_t m_env_attenuation;            // computed envelope attenuation (4.6 format)
-	uint16_t m_total_level;                // where the total level's ramp has got to (7.3 format; TOTAL_LEVEL_RAMP only)
 	envelope_state m_env_state;            // current envelope state
 	uint8_t m_ssg_direction;               // SSG-EG direction, flipped by the alternating modes (bit 0)
 	uint8_t m_key_state;                   // current key state: on or off (bit 0)
@@ -352,9 +345,6 @@ public:
 	// master clocking function
 	void clock(uint32_t env_counter, int32_t lfo_raw_pm);
 
-	// clock the total level ramps
-	void clock_total_level();
-
 	// specific 2-operator and 4-operator output handlers
 	void output_2op(output_data &output, uint32_t rshift, int32_t clipmax) const;
 	void output_4op(output_data &output, uint32_t rshift, int32_t clipmax) const;
@@ -401,6 +391,9 @@ private:
 		if (RegisterType::OUTPUTS >= 4 && m_regs.ch_output_3(choffs))
 			output.data[out3_index] += value;
 	}
+
+	// clock the total level ramps
+	void clock_total_level();
 
 	// internal state
 	uint32_t m_choffs;                     // channel offset in registers
