@@ -441,6 +441,7 @@ public:
 
 	// return a reference to our registers
 	adpcm_b_registers &regs() { return m_regs; }
+	adpcm_b_registers const &regs() const { return m_regs; }
 
 private:
 	// internal state
