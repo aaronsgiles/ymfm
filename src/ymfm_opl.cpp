@@ -433,11 +433,11 @@ std::string opl_registers_base<Revision>::log_keyon(uint32_t choffs, uint32_t op
 //*********************************************************
 
 //-------------------------------------------------
-//  opll_registers_base - constructor
+//  opll_registers - constructor
 //-------------------------------------------------
 
-template<bool IsOpll2>
-opll_registers_base<IsOpll2>::opll_registers_base() :
+opll_registers::opll_registers() :
+	m_opll2(false),
 	m_lfo_am_counter(0),
 	m_lfo_pm_counter(0),
 	m_noise_lfsr(1),
@@ -463,8 +463,7 @@ opll_registers_base<IsOpll2>::opll_registers_base() :
 //  reset - reset to initial state
 //-------------------------------------------------
 
-template<bool IsOpll2>
-void opll_registers_base<IsOpll2>::reset()
+void opll_registers::reset()
 {
 	std::fill_n(&m_regdata[0], REGISTERS, 0);
 }
@@ -474,8 +473,7 @@ void opll_registers_base<IsOpll2>::reset()
 //  save_restore - save or restore the data
 //-------------------------------------------------
 
-template<bool IsOpll2>
-void opll_registers_base<IsOpll2>::save_restore(ymfm_saved_state &state)
+void opll_registers::save_restore(ymfm_saved_state &state)
 {
 	state.save_restore(m_lfo_am_counter);
 	state.save_restore(m_lfo_pm_counter);
@@ -490,8 +488,7 @@ void opll_registers_base<IsOpll2>::save_restore(ymfm_saved_state &state)
 //  indices for each channel; for OPLL this is fixed
 //-------------------------------------------------
 
-template<bool IsOpll2>
-void opll_registers_base<IsOpll2>::operator_map(operator_mapping &dest) const
+void opll_registers::operator_map(operator_mapping &dest) const
 {
 	static const operator_mapping s_fixed_map =
 	{ {
@@ -516,8 +513,7 @@ void opll_registers_base<IsOpll2>::operator_map(operator_mapping &dest) const
 //  channels cleanly
 //-------------------------------------------------
 
-template<bool IsOpll2>
-bool opll_registers_base<IsOpll2>::write(uint16_t index, uint8_t data, uint32_t &channel, uint32_t &opmask)
+bool opll_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint32_t &opmask)
 {
 	// unclear the address is masked down to 6 bits or if writes above
 	// the register top are ignored; assuming the latter for now
@@ -555,8 +551,7 @@ bool opll_registers_base<IsOpll2>::write(uint16_t index, uint8_t data, uint32_t 
 //  computations
 //-------------------------------------------------
 
-template<bool IsOpll2>
-int32_t opll_registers_base<IsOpll2>::clock_noise_and_lfo()
+int32_t opll_registers::clock_noise_and_lfo()
 {
 	// implementation is the same as OPL with fixed depths
 	return opl_clock_noise_and_lfo(m_noise_lfsr, m_lfo_am_counter, m_lfo_pm_counter, m_lfo_am, 1, 1);
@@ -570,8 +565,7 @@ int32_t opll_registers_base<IsOpll2>::clock_noise_and_lfo()
 //  handle upper channels cleanly
 //-------------------------------------------------
 
-template<bool IsOpll2>
-void opll_registers_base<IsOpll2>::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata_cache &cache)
+void opll_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata_cache &cache)
 {
 	// first set up the instrument data
 	uint32_t instrument = ch_instrument(choffs);
@@ -692,8 +686,7 @@ void opll_registers_base<IsOpll2>::cache_operator_data(uint32_t choffs, uint32_t
 //  compute_phase_step - compute the phase step
 //-------------------------------------------------
 
-template<bool IsOpll2>
-uint32_t opll_registers_base<IsOpll2>::compute_phase_step(uint32_t choffs, uint32_t opoffs, opdata_cache const &cache, int32_t lfo_raw_pm)
+uint32_t opll_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, opdata_cache const &cache, int32_t lfo_raw_pm)
 {
 	// phase step computation is the same as OPL but the block_freq has one
 	// more bit, which we shift in
@@ -705,8 +698,7 @@ uint32_t opll_registers_base<IsOpll2>::compute_phase_step(uint32_t choffs, uint3
 //  log_keyon - log a key-on event
 //-------------------------------------------------
 
-template<bool IsOpll2>
-std::string opll_registers_base<IsOpll2>::log_keyon(uint32_t choffs, uint32_t opoffs)
+std::string opll_registers::log_keyon(uint32_t choffs, uint32_t opoffs)
 {
 	uint32_t chnum = choffs;
 	uint32_t opnum = opoffs;
@@ -750,26 +742,26 @@ std::string opll_registers_base<IsOpll2>::log_keyon(uint32_t choffs, uint32_t op
 
 
 //-------------------------------------------------
-//  opll_clock_envelope - clock the envelope state
+//  clock_envelope - clock the envelope state
 //  according to the given count; the OPLL has a
 //  7-bit envelope of 0.375dB steps, cut off near
 //  48dB (as in Nuked-OPLL)
 //-------------------------------------------------
 
-template<uint32_t EG_MAX, uint32_t EG_ATTACK_FULL>
-static void opll_clock_envelope(uint32_t env_counter, opdata_cache const &cache, envelope_state &env_state, uint16_t &env_attenuation)
+template<>
+void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 {
 	// (OPLL-specific) a falling envelope that has reached the cutoff level
 	// (0x7c, 46.5dB) drops to the maximum (silence) on the next clock
-	if (env_attenuation >= (0x7c << 2) && env_state != EG_ATTACK)
-		env_attenuation = EG_MAX;
+	if (m_env_attenuation >= (0x7c << 2) && m_env_state != EG_ATTACK)
+		m_env_attenuation = EG_MAX;
 
-	// (OPLL-specific) now extract the 7-bit level from the 10-bit env_attenuation
-	uint16_t level = env_attenuation >> 2;
+	// (OPLL-specific) now extract the 7-bit level from the 10-bit m_env_attenuation
+	uint16_t level = m_env_attenuation >> 2;
 
 	// handle attack->decay transitions
-	if (env_state == EG_ATTACK && level == 0)
-		env_state = EG_DECAY;
+	if (m_env_state == EG_ATTACK && level == 0)
+		m_env_state = EG_DECAY;
 
 	// handle decay->sustain transitions; it is important to do this immediately
 	// after the attack->decay transition above in the event that the sustain level
@@ -779,11 +771,11 @@ static void opll_clock_envelope(uint32_t env_counter, opdata_cache const &cache,
 	//
 	// (OPLL-specific) decay ends only within the sustain level's band of 8 steps,
 	// so a level that is already past it keeps decaying
-	if (env_state == EG_DECAY && uint32_t(level >> 3) == cache.eg_sustain)
-		env_state = EG_SUSTAIN;
+	if (m_env_state == EG_DECAY && uint32_t(level >> 3) == m_cache.eg_sustain)
+		m_env_state = EG_SUSTAIN;
 
 	// fetch the appropriate 6-bit rate value from the cache
-	uint32_t rate = cache.eg_rate[env_state];
+	uint32_t rate = m_cache.eg_rate[m_env_state];
 
 	// (OPLL-specific) since level has 2 fewer low bits as compared to the OPL, each
 	// step is the same as 4 clocks of an equivalent OPL rate; for rates below 48,
@@ -793,13 +785,13 @@ static void opll_clock_envelope(uint32_t env_counter, opdata_cache const &cache,
 
 	// (OPLL-specific) for non-attack rates above 48, the OPLL instead adjusts
 	// the effective rate downward by 8, which has a somewhat different effect
-	if (rate >= 48 && env_state != EG_ATTACK)
+	if (rate >= 48 && m_env_state != EG_ATTACK)
 		rate -= 8;
 
 	// (OPLL-specific) attack is the odd case here; for rates above 48, it allows
 	// the counting to continue at the 4x rate, while below 48 it replicates the
 	// 4x rate by counting four times each step, giving a coarser envelope
-	uint32_t burst = (env_state == EG_ATTACK && rate < 48) ? 4 : 1;
+	uint32_t burst = (m_env_state == EG_ATTACK && rate < 48) ? 4 : 1;
 
 	// compute the rate shift value; this is the shift needed to
 	// apply to the env_counter such that it becomes a 5.fraction_bits fixed
@@ -817,7 +809,7 @@ static void opll_clock_envelope(uint32_t env_counter, opdata_cache const &cache,
 	uint32_t increment = attenuation_increment(rate, relevant_bits);
 
 	// attack is the only one that increases
-	if (env_state == EG_ATTACK)
+	if (m_env_state == EG_ATTACK)
 	{
 		// glitch means that attack rates of EG_ATTACK_FULL or above don't
 		// increment if changed after the initial key on (where they are handled
@@ -839,19 +831,7 @@ static void opll_clock_envelope(uint32_t env_counter, opdata_cache const &cache,
 	}
 
 	// write the level back
-	env_attenuation = uint16_t(level << 2);
-}
-
-template<>
-void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
-{
-	opll_clock_envelope<EG_MAX, EG_ATTACK_FULL>(env_counter, m_cache, m_env_state, m_env_attenuation);
-}
-
-template<>
-void fm_operator<opll2_registers>::clock_envelope(uint32_t env_counter)
-{
-	opll_clock_envelope<EG_MAX, EG_ATTACK_FULL>(env_counter, m_cache, m_env_state, m_env_attenuation);
+	m_env_attenuation = uint16_t(level << 2);
 }
 
 
@@ -2131,8 +2111,7 @@ void ymf278b::generate(output_data *output, uint32_t numsamples)
 //  opll_base - constructor
 //-------------------------------------------------
 
-template<class RegisterType>
-opll_base<RegisterType>::opll_base(ymfm_interface &intf, uint8_t const *instrument_data) :
+opll_base::opll_base(ymfm_interface &intf, uint8_t const *instrument_data) :
 	m_address(0),
 	m_fm(intf)
 {
@@ -2144,8 +2123,7 @@ opll_base<RegisterType>::opll_base(ymfm_interface &intf, uint8_t const *instrume
 //  reset - reset the system
 //-------------------------------------------------
 
-template<class RegisterType>
-void opll_base<RegisterType>::reset()
+void opll_base::reset()
 {
 	// reset the engines
 	m_fm.reset();
@@ -2156,8 +2134,7 @@ void opll_base<RegisterType>::reset()
 //  save_restore - save or restore the data
 //-------------------------------------------------
 
-template<class RegisterType>
-void opll_base<RegisterType>::save_restore(ymfm_saved_state &state)
+void opll_base::save_restore(ymfm_saved_state &state)
 {
 	state.save_restore(m_address);
 	m_fm.save_restore(state);
@@ -2169,8 +2146,7 @@ void opll_base<RegisterType>::save_restore(ymfm_saved_state &state)
 //  register
 //-------------------------------------------------
 
-template<class RegisterType>
-void opll_base<RegisterType>::write_address(uint8_t data)
+void opll_base::write_address(uint8_t data)
 {
 	// OPLL doesn't expose a busy signal, but datasheets are pretty consistent
 	// in indicating that address writes should be no faster than every 12 clocks
@@ -2186,8 +2162,7 @@ void opll_base<RegisterType>::write_address(uint8_t data)
 //  interface
 //-------------------------------------------------
 
-template<class RegisterType>
-void opll_base<RegisterType>::write_data(uint8_t data)
+void opll_base::write_data(uint8_t data)
 {
 	// OPLL doesn't expose a busy signal, but datasheets are pretty consistent
 	// in indicating that address writes should be no faster than every 84 clocks
@@ -2203,8 +2178,7 @@ void opll_base<RegisterType>::write_data(uint8_t data)
 //  interface
 //-------------------------------------------------
 
-template<class RegisterType>
-void opll_base<RegisterType>::write(uint32_t offset, uint8_t data)
+void opll_base::write(uint32_t offset, uint8_t data)
 {
 	switch (offset & 1)
 	{
@@ -2223,8 +2197,7 @@ void opll_base<RegisterType>::write(uint32_t offset, uint8_t data)
 //  generate - generate one sample of sound
 //-------------------------------------------------
 
-template<class RegisterType>
-void opll_base<RegisterType>::generate(output_data *output, uint32_t numsamples)
+void opll_base::generate(output_data *output, uint32_t numsamples)
 {
 	for (uint32_t samp = 0; samp < numsamples; samp++, output++)
 	{
@@ -2291,8 +2264,9 @@ uint8_t const ym2413::s_default_instruments[] =
 //-------------------------------------------------
 
 ym2420::ym2420(ymfm_interface &intf, uint8_t const *instrument_data) :
-	opll_base(intf, (instrument_data != nullptr) ? instrument_data : ym2413::s_default_instruments)
+	ym2413(intf, instrument_data)
 {
+	m_fm.regs().set_opll2(true);
 }
 
 
@@ -2421,8 +2395,5 @@ uint8_t const ds1001::s_default_instruments[] =
 
 template class opl_registers_base<4>;
 template class fm_engine_base<opl_registers_base<4>>;
-
-template class opll_base<opll_registers>;
-template class opll_base<opll2_registers>;
 
 }
