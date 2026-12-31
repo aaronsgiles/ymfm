@@ -244,7 +244,6 @@ private:
 	void clock_keystate(uint32_t keystate);
 	void clock_ssg_eg_state();
 	void clock_envelope(uint32_t env_counter);
-	void clock_envelope_opll(uint32_t env_counter); // OPLL only (ymfm_opl.cpp)
 	void clock_phase(int32_t lfo_raw_pm);
 
 	// return effective attenuation of the envelope
