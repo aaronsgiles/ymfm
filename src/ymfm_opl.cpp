@@ -350,22 +350,22 @@ static uint32_t opl_compute_phase_step(uint32_t block_freq, uint32_t multiple, i
 	// OPL phase calculation has no detuning, but uses FNUMs like
 	// the OPN version, and computes PM a bit differently
 
-	// extract frequency number as a 12-bit fraction
-	uint32_t fnum = bitfield(block_freq, 0, 10) << 2;
+	// extract frequency number
+	uint32_t fnum = bitfield(block_freq, 0, 10);
 
 	// apply the phase adjustment based on the upper 3 bits
-	// of FNUM and the PM depth parameters
-	fnum += (lfo_raw_pm * bitfield(block_freq, 7, 3)) >> 1;
+	// of FNUM and the PM depth parameters; the chip drops the
+	// fraction in both directions, and the sum can exceed 10 bits
+	fnum += lfo_raw_pm * int32_t(bitfield(block_freq, 7, 3)) / 8;
 
-	// keep fnum to 12 bits
-	fnum &= 0xfff;
-
-	// apply block shift to compute phase step
+	// apply block shift to compute phase step; the chip's phase has one
+	// fractional bit less than ours, so the lowest bit is lost both here
+	// and after the multiplier
 	uint32_t block = bitfield(block_freq, 10, 3);
-	uint32_t phase_step = (fnum << block) >> 2;
+	uint32_t phase_step = (fnum << block) >> 1;
 
 	// apply frequency multiplier (which is cached as an x.1 value)
-	return (phase_step * multiple) >> 1;
+	return ((phase_step * multiple) >> 1) << 1;
 }
 
 template<int Revision>
@@ -520,6 +520,11 @@ bool opll_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint
 	// the register top are ignored; assuming the latter for now
 	if (index >= REGISTERS)
 		return false;
+
+	// there are only 9 channels, but the chip also responds to the remaining
+	// addresses of each group, modulo 9: $19 acts as $10, up to $1F as $16
+	if (index >= 0x10 && bitfield(index, 0, 4) >= CHANNELS)
+		index -= CHANNELS;
 
 	// write the new data
 	m_regdata[index] = data;

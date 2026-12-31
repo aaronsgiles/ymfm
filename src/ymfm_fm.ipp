@@ -381,6 +381,7 @@ fm_operator<RegisterType>::fm_operator(fm_engine_base<RegisterType> &owner, uint
 	m_key_state(0),
 	m_keyon_live(0),
 	m_env_hold(false),
+	m_attack_started(false),
 	m_regs(owner.regs()),
 	m_owner(owner)
 {
@@ -402,6 +403,7 @@ void fm_operator<RegisterType>::reset()
 	m_key_state = 0;
 	m_keyon_live = 0;
 	m_env_hold = false;
+	m_attack_started = false;
 }
 
 
@@ -556,7 +558,11 @@ void fm_operator<RegisterType>::start_attack(bool is_restart)
 	// (but not when due to an SSG-EG restart except in certain cases
 	// managed directly by the SSG-EG code)
 	if (!is_restart)
-		m_phase = 0;
+	{
+		m_attack_started = true;
+		if (!m_regs.op_phase_sync(m_opoffs))
+			m_phase = 0;
+	}
 
 	// if the attack rate >= EG_ATTACK_FULL then immediately go to max attenuation
 	if (m_cache.eg_rate[EG_ATTACK] >= EG_ATTACK_FULL)
@@ -764,6 +770,11 @@ void fm_operator<RegisterType>::clock_phase(int32_t lfo_raw_pm)
 	if (phase_step == opdata_cache::PHASE_STEP_DYNAMIC)
 		phase_step = m_regs.compute_phase_step(m_choffs, m_opoffs, m_cache, lfo_raw_pm);
 
+	// a test bit holds every phase in reset; like a key on, the reset comes
+	// before the step is added, and the envelope keeps running
+	if (m_regs.phase_reset())
+		m_phase = 0;
+
 	// finally apply the step to the current phase value
 	m_phase += phase_step;
 }
@@ -890,9 +901,22 @@ void fm_channel<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
 	m_feedback[0] = m_feedback[1];
 	m_feedback[1] = m_feedback_in;
 
-	for (uint32_t opnum = 0; opnum < m_op.size(); opnum++)
-		if (m_op[opnum] != nullptr)
-			m_op[opnum]->clock(env_counter, lfo_raw_pm);
+	// on the OPLL, the two operators leave DP and start their attacks at
+	// different times, but the start of the carrier's attack resets the phase
+	// of both; the carrier is clocked first so that they reset together
+	if (RegisterType::EG_HAS_DEPRESS)
+	{
+		m_op[1]->clock(env_counter, lfo_raw_pm);
+		if (m_op[1]->take_attack_started() && m_regs.op_phase_sync(m_op[0]->opoffs()))
+			m_op[0]->reset_phase();
+		m_op[0]->clock(env_counter, lfo_raw_pm);
+	}
+	else
+	{
+		for (uint32_t opnum = 0; opnum < m_op.size(); opnum++)
+			if (m_op[opnum] != nullptr)
+				m_op[opnum]->clock(env_counter, lfo_raw_pm);
+	}
 
 /*
 useful temporary code for envelope debugging
@@ -1168,7 +1192,7 @@ void fm_channel<RegisterType>::output_rhythm_ch8(uint32_t phase_select, output_d
 
 	// Top Cymbal: this uses the envelope from operator 17 (channel 8),
 	// and the operator 13/17 phase select to compute the phase
-	uint32_t phase = 0x100 | (phase_select << 9);
+	uint32_t phase = RegisterType::CYMBAL_PHASE | (phase_select << 9);
 	result += m_op[1]->compute_volume(phase, am_offset) >> rshift;
 	result = clamp(result, -clipmax - 1, clipmax);
 
@@ -1362,12 +1386,14 @@ void fm_engine_base<RegisterType>::output(output_data &output, uint32_t rshift, 
 		// we don't support the OPM noise channel here; ensure it is off
 		assert(m_regs.noise_enable() == 0);
 
-		// precompute the operator 13+17 phase selection value
-		constexpr uint32_t op13 = (OPERATORS > 13) ? 13 : 0;
-		constexpr uint32_t op17 = (OPERATORS > 17) ? 17 : 0;
-		uint32_t op13phase = m_operator[op13]->phase();
-		uint32_t op17phase = m_operator[op17]->phase();
-		uint32_t phase_select = (bitfield(op13phase, 2) ^ bitfield(op13phase, 7)) | bitfield(op13phase, 3) | (bitfield(op17phase, 5) ^ bitfield(op17phase, 3));
+		// precompute the operator 13+17 phase selection value; these are the
+		// first operator of channel 7 and the second of channel 8, which have
+		// other numbers on the OPLL
+		constexpr uint32_t ch7 = (CHANNELS > 7) ? 7 : 0;
+		constexpr uint32_t ch8 = (CHANNELS > 8) ? 8 : 0;
+		uint32_t op13phase = m_channel[ch7]->op_phase(0);
+		uint32_t op17phase = m_channel[ch8]->op_phase(1);
+		uint32_t phase_select = (bitfield(op13phase, 2) ^ bitfield(op13phase, 7)) | (bitfield(op13phase, 3) ^ bitfield(op17phase, 5)) | (bitfield(op17phase, 5) ^ bitfield(op17phase, 3));
 
 		// sum over all the desired channels
 		for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
@@ -1501,7 +1527,7 @@ void fm_engine_base<RegisterType>::update_timer(uint32_t tnum, uint32_t enable, 
 	if (enable && !m_timer_running[tnum])
 	{
 		// period comes from the registers, and is different for each
-		uint32_t period = (tnum == 0) ? (1024 - m_regs.timer_a_value()) : 16 * (256 - m_regs.timer_b_value());
+		uint32_t period = (tnum == 0) ? (1024 - m_regs.timer_a_value()) : m_regs.timer_b_prescale() * (256 - m_regs.timer_b_value());
 
 		// caller can also specify a delta to account for other effects
 		period += delta_clocks;
@@ -1623,9 +1649,9 @@ void fm_engine_base<RegisterType>::engine_mode_write(uint8_t data)
 		set_reset_status(0, reset_mask);
 
 		// load timers; note that timer B gets a small negative adjustment because
-		// the *16 multiplier is free-running, so the first tick of the clock
+		// the prescaler is free-running, so the first tick of the clock
 		// is a bit shorter
-		update_timer(1, m_regs.load_timer_b(), -(m_total_clocks & 15));
+		update_timer(1, m_regs.load_timer_b(), -int32_t(m_total_clocks & (m_regs.timer_b_prescale() - 1)));
 
 		// in CSM mode, starting timer A keys on as an overflow does; setting
 		// the CSM bit while the timer runs does not (measured on a real

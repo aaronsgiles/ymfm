@@ -52,6 +52,7 @@ namespace ymfm
 //
 //      System-wide registers:
 //           01 xxxxxxxx Test register
+//              -----x-- Hold all phases in reset
 //              --x----- Enable OPL compatibility mode [OPL2 only] (0 = enable)
 //           02 xxxxxxxx Timer A value (4 * OPN)
 //           03 xxxxxxxx Timer B value
@@ -132,6 +133,7 @@ public:
 	static constexpr uint32_t CSM_TRIGGER_MASK = ALL_CHANNELS;
 	static constexpr bool DYNAMIC_OPS = IsOpl3Plus;
 	static constexpr bool MODULATOR_DELAY = !IsOpl3Plus;
+	static constexpr uint32_t CYMBAL_PHASE = IsOpl3Plus ? 0x80 : 0x100;
 	static constexpr uint8_t STATUS_TIMERA = 0x40;
 	static constexpr uint8_t STATUS_TIMERB = 0x20;
 	static constexpr uint8_t STATUS_BUSY = 0;
@@ -200,6 +202,7 @@ public:
 
 	// system-wide registers
 	uint32_t test() const                            { return byte(0x01, 0, 8); }
+	uint32_t phase_reset() const                     { return bitfield(test(), 2); }
 	uint32_t waveform_enable() const                 { return IsOpl2 ? byte(0x01, 5, 1) : (IsOpl3Plus ? 1 : 0); }
 	uint32_t timer_a_value() const                   { return byte(0x02, 0, 8) * 4; } // 8->10 bits
 	uint32_t timer_b_value() const                   { return byte(0x03, 0, 8); }
@@ -293,6 +296,7 @@ using opl4_registers = opl_registers_base<4>;
 //              ------x- Top cymbal key on
 //              -------x High hat key on
 //           0F xxxxxxxx Test register
+//              -----x-- Hold all phases in reset
 //
 //     Per-channel registers (channel in address bits 0-3)
 //        10-18 xxxxxxxx F-number (low 8 bits)
@@ -415,6 +419,7 @@ public:
 	uint32_t rhythm_enable() const                   { return byte(0x0e, 5, 1); }
 	uint32_t rhythm_keyon() const                    { return byte(0x0e, 4, 0); }
 	uint32_t test() const                            { return byte(0x0f, 0, 8); }
+	uint32_t phase_reset() const                     { return bitfield(test(), 2); }
 	uint32_t waveform_enable() const                 { return 1; }
 	uint32_t timer_a_value() const                   { return 0; }
 	uint32_t timer_b_value() const                   { return 0; }
@@ -454,6 +459,10 @@ public:
 	uint32_t op_sustain_level(uint32_t opoffs) const { return instopbyte(0x06, 4, 4, opoffs); }
 	uint32_t op_release_rate(uint32_t opoffs) const  { return instopbyte(0x06, 0, 4, opoffs); }
 	uint32_t op_volume(uint32_t opoffs) const        { return byte(0x30, 4 * bitfield(~opoffs, 0), 4, opoffs >> 1); }
+
+	// a modulator's phase is reset by its carrier's attack instead of its own;
+	// in rhythm mode, the operators of channels 7 and 8 are separate instruments
+	uint32_t op_phase_sync(uint32_t opoffs) const    { return bitfield(opoffs, 0) == 0 && !(rhythm_enable() && (opoffs >> 1) >= 7); }
 
 private:
 	// return a bitfield extracted from a byte
@@ -710,8 +719,8 @@ class ymf289b
 
 public:
 	using fm_engine = fm_engine_base<opl3_registers>;
-	using output_data = fm_engine::output_data;
 	static constexpr uint32_t OUTPUTS = 2;
+	using output_data = ymfm_output<OUTPUTS>;
 
 	// constructor
 	ymf289b(ymfm_interface &intf);

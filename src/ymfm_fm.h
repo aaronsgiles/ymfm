@@ -117,6 +117,7 @@ public:
 	//        bool EG_CSM_ATTACK: True if the envelope can attack on the sample of a CSM key on (OPM)
 	//     bool EG_LOW_PRECISION: True if the envelope has 7 bits of 0.375dB and is cut off near 48dB (OPLL)
 	//      bool MODULATOR_DELAY: True if the modulator is delayed by 1 sample (OPL pre-OPL3)
+	//     uint32_t CYMBAL_PHASE: The phase of the top cymbal within each half of the waveform (OPL3+ differs)
 	//  uint32_t MODE_WRITE_DELAY: Master clocks before a mode register write takes effect
 	//
 	static constexpr bool DYNAMIC_OPS = false;
@@ -126,17 +127,21 @@ public:
 	static constexpr bool EG_CSM_ATTACK = false;
 	static constexpr bool EG_LOW_PRECISION = false;
 	static constexpr bool MODULATOR_DELAY = false;
+	static constexpr uint32_t CYMBAL_PHASE = 0x100;
 	static constexpr uint32_t MODE_WRITE_DELAY = 0;
 
 	// system-wide register defaults
 	uint32_t status_mask() const                     { return 0; } // OPL only
 	uint32_t irq_reset() const                       { return 0; } // OPL only
+	uint32_t phase_reset() const                     { return 0; } // unknown on OPQ/OPX
 	uint32_t noise_enable() const                    { return 0; } // OPM only
+	uint32_t timer_b_prescale() const                { return 16; } // 32 on OPP
 	uint32_t rhythm_enable() const                   { return 0; } // OPL only
 
 	// per-operator register defaults
 	uint32_t op_ssg_eg_enable(uint32_t opoffs) const { return 0; } // OPN(A) only
 	uint32_t op_ssg_eg_mode(uint32_t opoffs) const   { return 0; } // OPN(A) only
+	uint32_t op_phase_sync(uint32_t opoffs) const    { return 0; } // OPLL only
 
 protected:
 	// helper to encode four operator numbers into a 32-bit value in the
@@ -223,6 +228,12 @@ public:
 	// key state control
 	void keyonoff(uint32_t on, keyon_type type);
 
+	// return true if a key on has started the attack since the last call
+	bool take_attack_started() { return std::exchange(m_attack_started, false); }
+
+	// reset the phase from outside, for operators with op_phase_sync()
+	void reset_phase() { m_phase = 0; }
+
 	// return a reference to our registers
 	RegisterType &regs() const { return m_regs; }
 
@@ -268,6 +279,7 @@ private:
 	uint8_t m_key_state;                   // current key state: on or off (bit 0)
 	uint8_t m_keyon_live;                  // live key on state (bit 0 = direct, bit 1 = rhythm, bit 2 = CSM)
 	bool m_env_hold;                       // don't clock the envelope on this sample (set by each prepare, not saved)
+	bool m_attack_started;                 // attack started by a key on (used within the sample, so not saved)
 	opdata_cache m_cache;                  // cached values for performance
 	RegisterType &m_regs;                  // direct reference to registers
 	fm_engine_base<RegisterType> &m_owner; // reference to the owning engine
@@ -342,6 +354,9 @@ public:
 
 	// return a reference to our registers
 	RegisterType &regs() const { return m_regs; }
+
+	// return the current phase of one of our operators
+	uint32_t op_phase(uint32_t index) const { return m_op[index]->phase(); }
 
 	// simple getters for debugging
 	fm_operator<RegisterType> *debug_operator(uint32_t index) const { return m_op[index]; }
