@@ -297,24 +297,7 @@ void opm_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 	cache.waveform = &m_waveform[0][0];
 
 	// get frequency from the channel
-	uint32_t block_freq = cache.block_freq = ch_block_freq(choffs);
-
-	// compute the keycode: block_freq is:
-	//
-	//     BBBCCCCFFFFFF
-	//     ^^^^^
-	//
-	// the 5-bit keycode is the top 5 bits (block + top 2 bits of the key
-	// code) of the frequency after DT2 is added; to add it, remove the gaps
-	// in the key code, which leaves 3 semitones (192 counts) per keycode
-	//
-	// QUESTION: Nuked-OPM takes the keycode after the LFO PM is added as
-	// well; is that audible?
-	uint32_t eff_freq = block_freq - (bitfield(block_freq, 8, 5) << 6) + opm_detune2_delta(op_detune2(opoffs));
-	uint32_t keycode = std::min<uint32_t>(eff_freq / 192, 31);
-
-	// detune adjustment
-	cache.detune = detune_adjustment(op_detune(opoffs), keycode);
+	cache.block_freq = ch_block_freq(choffs);
 
 	// multiple value, as an x.1 value (0 means 0.5)
 	cache.multiple = op_multiple(opoffs) * 2;
@@ -322,10 +305,13 @@ void opm_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 		cache.multiple = 1;
 
 	// phase step, or PHASE_STEP_DYNAMIC if PM is active; this depends on
-	// block_freq, detune, and multiple, so compute it after we've done those
-	if (lfo_pm_depth() == 0 || ch_lfo_pm_sens(choffs) == 0)
-		cache.phase_step = compute_phase_step(choffs, opoffs, cache, 0);
-	else
+	// block_freq and multiple, so compute it after we've done those; detune
+	// and the envelope rates are filled in along with it, and it moves them
+	// when PM does
+	bool pm_active = (lfo_pm_depth() != 0 && ch_lfo_pm_sens(choffs) != 0);
+	cache.lfo_pm = opdata_cache::LFO_PM_UNKNOWN;
+	cache.phase_step = compute_phase_step(choffs, opoffs, cache, pm_active ? current_lfo_pm() : 0);
+	if (pm_active)
 		cache.phase_step = opdata_cache::PHASE_STEP_DYNAMIC;
 
 	// total level, scaled by 8
@@ -335,6 +321,18 @@ void opm_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 	cache.eg_sustain = op_sustain_level(opoffs);
 	cache.eg_sustain |= (cache.eg_sustain + 1) & 0x10;
 	cache.eg_sustain <<= 1;
+}
+
+
+//-------------------------------------------------
+//  cache_keycode - fill the parts of the operator
+//  cache that depend on the keycode
+//-------------------------------------------------
+
+void opm_registers::cache_keycode(uint32_t opoffs, opdata_cache &cache, uint32_t keycode)
+{
+	// detune adjustment
+	cache.detune = detune_adjustment(op_detune(opoffs), keycode);
 
 	// determine KSR adjustment for enevlope rates
 	uint32_t ksrval = keycode >> (op_ksr(opoffs) ^ 3);
@@ -346,42 +344,40 @@ void opm_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 
 
 //-------------------------------------------------
-//  compute_phase_step - compute the phase step
+//  compute_phase_step - compute the phase step,
+//  and what else depends on the keycode
 //-------------------------------------------------
 
-uint32_t opm_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, opdata_cache const &cache, int32_t lfo_raw_pm)
+uint32_t opm_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, opdata_cache &cache, int32_t lfo_raw_pm)
 {
+	// nothing changes before the LFO takes its next step
+	if (lfo_raw_pm == cache.lfo_pm)
+		return cache.lfo_pm_step;
+	cache.lfo_pm = lfo_raw_pm;
+
 	// OPM logic is rather unique here, due to extra detune
 	// and the use of key codes (not to be confused with keycode)
 
-	// start with coarse detune delta
-	int32_t delta = opm_detune2_delta(op_detune2(opoffs));
+	// apply the PM and the coarse detune; block_freq is:
+	//
+	//     BBBCCCCFFFFFF
+	//     ^^^^^
+	//
+	// and the 5-bit keycode is the top 5 bits of the sum (block + top 2 bits
+	// of the key code)
+	uint32_t eff_freq = opm_effective_key_code(cache.block_freq, ch_lfo_pm_sens(choffs), lfo_raw_pm, opm_detune2_delta(op_detune2(opoffs)));
 
-	// add in the PM delta
-	uint32_t pm_sensitivity = ch_lfo_pm_sens(choffs);
-	if (pm_sensitivity != 0)
-	{
-		// raw PM value is -127..128 which is +/- 200 cents
-		// manual gives these magnitudes in cents:
-		//    0, +/-5, +/-10, +/-20, +/-50, +/-100, +/-400, +/-700
-		// this roughly corresponds to shifting the 200-cent value:
-		//    0  >> 5,  >> 4,  >> 3,  >> 2,  >> 1,   << 1,   << 2
-		int32_t pm = (lfo_raw_pm < 0) ? ~lfo_raw_pm : lfo_raw_pm;
-		if (pm_sensitivity < 6)
-			pm >>= 6 - pm_sensitivity;
-		else
-			pm <<= pm_sensitivity - 5;
-		delta += (lfo_raw_pm < 0) ? -pm : pm;
-	}
+	cache_keycode(opoffs, cache, bitfield(eff_freq, 8, 5));
 
-	// apply delta and convert to a frequency number
-	uint32_t phase_step = opm_key_code_to_phase_step(cache.block_freq, delta);
+	// convert to a frequency number
+	uint32_t phase_step = opm_key_code_to_phase_step(eff_freq, 0);
 
 	// apply detune based on the keycode
 	phase_step += cache.detune;
 
 	// apply frequency multiplier (which is cached as an x.1 value)
-	return (phase_step * cache.multiple) >> 1;
+	cache.lfo_pm_step = (phase_step * cache.multiple) >> 1;
+	return cache.lfo_pm_step;
 }
 
 
