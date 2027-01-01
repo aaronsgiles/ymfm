@@ -380,6 +380,7 @@ fm_operator<RegisterType>::fm_operator(fm_engine_base<RegisterType> &owner, uint
 	m_ssg_direction(0),
 	m_key_state(0),
 	m_keyon_live(0),
+	m_env_hold(false),
 	m_attack_started(false),
 	m_regs(owner.regs()),
 	m_owner(owner)
@@ -401,6 +402,7 @@ void fm_operator<RegisterType>::reset()
 	m_ssg_direction = 0;
 	m_key_state = 0;
 	m_keyon_live = 0;
+	m_env_hold = false;
 	m_attack_started = false;
 }
 
@@ -431,6 +433,11 @@ bool fm_operator<RegisterType>::prepare()
 	// cache the data
 	m_regs.cache_operator_data(m_choffs, m_opoffs, m_cache);
 
+	// a key on by CSM alone lasts one sample; except on the OPM the envelope
+	// does not move on that sample, so only an attack rate that reaches full
+	// volume at once can be heard (measured on a real YM2151, YM2608 and YM3812)
+	m_env_hold = (!RegisterType::EG_CSM_ATTACK && m_key_state == 0 && m_keyon_live == (1 << KEYON_CSM));
+
 	// clock the key state
 	clock_keystate(uint32_t(m_keyon_live != 0));
 	m_keyon_live &= ~(1 << KEYON_CSM);
@@ -454,7 +461,7 @@ void fm_operator<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
 		m_ssg_direction = 0;
 
 	// clock the envelope if on an envelope cycle; env_counter is a x.2 value
-	if (bitfield(env_counter, 0, 2) == 0)
+	if (bitfield(env_counter, 0, 2) == 0 && !m_env_hold)
 		clock_envelope(env_counter >> 2);
 
 	// transition from depress to attack after the envelope is updated
@@ -1547,6 +1554,23 @@ void fm_engine_base<RegisterType>::update_timer(uint32_t tnum, uint32_t enable, 
 
 
 //-------------------------------------------------
+//  csm_keyon - key on all operators of the
+//  channels that CSM mode triggers
+//-------------------------------------------------
+
+template<class RegisterType>
+void fm_engine_base<RegisterType>::csm_keyon()
+{
+	for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
+		if (bitfield(RegisterType::CSM_TRIGGER_MASK, chnum))
+		{
+			m_channel[chnum]->keyonoff(0xf, KEYON_CSM, chnum);
+			m_modified_channels |= 1 << chnum;
+		}
+}
+
+
+//-------------------------------------------------
 //  engine_timer_expired - timer has expired - signal
 //  status and possibly IRQs
 //-------------------------------------------------
@@ -1569,12 +1593,7 @@ void fm_engine_base<RegisterType>::engine_timer_expired(uint32_t tnum)
 
 	// if timer A fired in CSM mode, trigger CSM on all relevant channels
 	if (tnum == 0 && m_regs.csm())
-		for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
-			if (bitfield(RegisterType::CSM_TRIGGER_MASK, chnum))
-			{
-				m_channel[chnum]->keyonoff(0xf, KEYON_CSM, chnum);
-				m_modified_channels |= 1 << chnum;
-			}
+		csm_keyon();
 
 	// reset
 	m_timer_running[tnum] = false;
@@ -1640,6 +1659,12 @@ void fm_engine_base<RegisterType>::engine_mode_write(uint8_t data)
 		// the prescaler is free-running, so the first tick of the clock
 		// is a bit shorter
 		update_timer(1, m_regs.load_timer_b(), -int32_t(m_total_clocks & (m_regs.timer_b_prescale() - 1)));
+
+		// in CSM mode, starting timer A keys on as an overflow does; setting
+		// the CSM bit while the timer runs does not (measured on a real
+		// YM2608 and YM3812; the start also on a YM2151)
+		if (m_regs.csm() && m_regs.load_timer_a() && !m_timer_running[0])
+			csm_keyon();
 		update_timer(0, m_regs.load_timer_a(), 0);
 	}
 }
