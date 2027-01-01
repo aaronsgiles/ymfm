@@ -212,9 +212,10 @@ int32_t opm_registers::clock_noise_and_lfo(uint32_t hold_lfo)
 
 	// fill in the noise entry 1 ahead of our current position; this
 	// ensures the current value remains stable for a full LFO clock
-	// and effectively latches the running value when the LFO advances
+	// and effectively latches the running value when the LFO advances; the
+	// noise is a random position in the sawtooth, which ties AM to PM
 	uint32_t lfo_noise = bitfield(m_noise_lfsr, 17, 8);
-	m_lfo_waveform[3][(lfo + 1) & 0xff] = lfo_noise | (lfo_noise << 8);
+	m_lfo_waveform[3][(lfo + 1) & 0xff] = m_lfo_waveform[0][lfo_noise];
 
 	// fetch the AM value based on the waveform, which is unsigned and encoded
 	// in the low 8 bits; apply depth and store for later
