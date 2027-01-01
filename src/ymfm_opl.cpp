@@ -227,6 +227,34 @@ bool opl_registers_base<Revision>::write(uint16_t index, uint8_t data, uint32_t 
 
 
 //-------------------------------------------------
+//  opl_clock_noise - clock the noise generator
+//-------------------------------------------------
+
+static void opl_clock_noise(uint32_t &noise_lfsr)
+{
+	// OPL has a 23-bit noise generator for the rhythm section, running at
+	// a constant rate, used only for percussion input
+	noise_lfsr <<= 1;
+	noise_lfsr |= bitfield(noise_lfsr, 23) ^ bitfield(noise_lfsr, 9) ^ bitfield(noise_lfsr, 8) ^ bitfield(noise_lfsr, 1);
+}
+
+
+//-------------------------------------------------
+//  opl_lfo_pm_value - return the PM LFO value for
+//  a position of its counter
+//-------------------------------------------------
+
+static int32_t opl_lfo_pm_value(uint32_t pm_counter)
+{
+	// PM LFO is broken into 8 chunks, each lasting 1024 steps; the PM value
+	// depends on the upper bits of FNUM, so this value is a fraction and
+	// sign to apply to that value, as a 1.3 value
+	static int8_t const pm_scale[8] = { 8, 4, 0, -4, -8, -4, 0, 4 };
+	return pm_scale[bitfield(pm_counter, 10, 3)];
+}
+
+
+//-------------------------------------------------
 //  clock_noise_and_lfo - clock the noise and LFO,
 //  handling clock division, depth, and waveform
 //  computations
@@ -234,10 +262,7 @@ bool opl_registers_base<Revision>::write(uint16_t index, uint8_t data, uint32_t 
 
 static int32_t opl_clock_noise_and_lfo(uint32_t &noise_lfsr, uint16_t &lfo_am_counter, uint16_t &lfo_pm_counter, uint8_t &lfo_am, uint32_t am_depth, uint32_t pm_depth)
 {
-	// OPL has a 23-bit noise generator for the rhythm section, running at
-	// a constant rate, used only for percussion input
-	noise_lfsr <<= 1;
-	noise_lfsr |= bitfield(noise_lfsr, 23) ^ bitfield(noise_lfsr, 9) ^ bitfield(noise_lfsr, 8) ^ bitfield(noise_lfsr, 1);
+	opl_clock_noise(noise_lfsr);
 
 	// OPL has two fixed-frequency LFOs, one for AM, one for PM
 
@@ -256,12 +281,7 @@ static int32_t opl_clock_noise_and_lfo(uint32_t &noise_lfsr, uint16_t &lfo_am_co
 
 	// the PM LFO has 8192 steps, or a nominal period of 6.1Hz
 	uint32_t pm_counter = lfo_pm_counter++;
-
-	// PM LFO is broken into 8 chunks, each lasting 1024 steps; the PM value
-	// depends on the upper bits of FNUM, so this value is a fraction and
-	// sign to apply to that value, as a 1.3 value
-	static int8_t const pm_scale[8] = { 8, 4, 0, -4, -8, -4, 0, 4 };
-	return pm_scale[bitfield(pm_counter, 10, 3)] >> (pm_depth ^ 1);
+	return opl_lfo_pm_value(pm_counter) >> (pm_depth ^ 1);
 }
 
 template<int Revision>
@@ -560,8 +580,46 @@ bool opll_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint
 
 int32_t opll_registers::clock_noise_and_lfo()
 {
-	// implementation is the same as OPL with fixed depths
-	return opl_clock_noise_and_lfo(m_noise_lfsr, m_lfo_am_counter, m_lfo_pm_counter, m_lfo_am, 1, 1);
+	// noise is the same as OPL
+	opl_clock_noise(m_noise_lfsr);
+
+	// a test bit holds both LFOs at the start of their cycles, which for the PM
+	// LFO is the center on its way up, and the noise at 1; the output of the
+	// noise generator here (bit 23) is the inverse of the chip's
+	if (lfo_noise_hold())
+	{
+		m_noise_lfsr &= 0x7fffff;
+		m_lfo_am_counter = 0;
+		m_lfo_pm_counter = 6*1024;
+		m_lfo_am = 0;
+		return 0;
+	}
+
+	// the LFOs have the speed of the OPL ones, with fixed depths, but here the
+	// position of the AM LFO in its triangle (0-105) and the direction are kept
+	// apart, because the other test bit upsets them: the low 6 bits of the
+	// counter count samples, above them are a 7-bit position and the direction
+	uint32_t am_samples = bitfield(m_lfo_am_counter, 0, 6);
+	uint32_t am_position = bitfield(m_lfo_am_counter, 6, 7);
+	uint32_t am_falling = bitfield(m_lfo_am_counter, 13);
+	m_lfo_am = am_position >> 1;
+
+	// the test bit moves the position on every sample instead of every 64, but
+	// the ends are still looked for every 64 samples only; so the position runs
+	// past them and wraps, giving a sawtooth of 128 samples that now and then
+	// changes direction (measured on a real YM2413). Of the upper end, 105, only
+	// the bits that are set are compared, as in Nuked-OPLL
+	bool am_step = (am_samples == 63);
+	if (am_step && (am_falling ? (am_position == 0) : ((am_position & 0x69) == 0x69)))
+		am_falling ^= 1;
+	if (am_step || lfo_fast())
+		am_position = (am_position + (am_falling ? 0x7f : 1)) & 0x7f;
+	m_lfo_am_counter = uint16_t((am_falling << 13) | (am_position << 6) | ((am_samples + 1) & 0x3f));
+
+	// it also moves the PM LFO to the next of its 8 chunks on every sample
+	uint32_t pm_counter = m_lfo_pm_counter;
+	m_lfo_pm_counter += (lfo_fast() && bitfield(pm_counter, 0, 10) != 0x3ff) ? 0x401 : 1;
+	return opl_lfo_pm_value(pm_counter);
 }
 
 
@@ -784,6 +842,26 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 	// fetch the appropriate 6-bit rate value from the cache
 	uint32_t rate = m_cache.eg_rate[m_env_state];
 
+	// (OPLL-specific) while a test bit holds the timer, all of its bits read as
+	// bit 2 of the data bus: 0 stops the rates below 48, and 1 those below 44; the
+	// rest run, but the low 2 bits of the rate no longer pick a pattern in between
+	// (measured on a real YM2413 for the decay rates 40-51)
+	if (m_regs.eg_timer_hold())
+	{
+		if (m_regs.eg_timer_input() == 0)
+		{
+			if (rate < 48)
+				return;
+			rate = std::min<uint32_t>((rate + 3) & ~3, 60);
+		}
+		else
+		{
+			if (rate < 44)
+				return;
+			rate = std::max<uint32_t>(rate & ~3, 48);
+		}
+	}
+
 	// (OPLL-specific) since level has 2 fewer low bits as compared to the OPL, each
 	// step is the same as 4 clocks of an equivalent OPL rate; for rates below 48,
 	// the OPLL accounts for this by counting 1/4 as often (looking at the low 13
@@ -822,7 +900,7 @@ void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
 		// increment if changed after the initial key on (where they are handled
 		// specially); nukeykt confirms this happens on OPM, OPN, OPL/OPLL
 		// at least so assuming it is true for everyone
-		if (rate < EG_ATTACK_FULL)
+		if (m_cache.eg_rate[EG_ATTACK] < EG_ATTACK_FULL)
 			level += (~level * increment) >> 4;
 	}
 
@@ -2161,6 +2239,7 @@ void opll_base::write_address(uint8_t data)
 
 	// just set the address
 	m_address = data;
+	m_fm.regs().set_data_bus(data);
 }
 
 
@@ -2174,6 +2253,7 @@ void opll_base::write_data(uint8_t data)
 	// OPLL doesn't expose a busy signal, but datasheets are pretty consistent
 	// in indicating that address writes should be no faster than every 84 clocks
 	m_fm.intf().ymfm_set_busy_end(84);
+	m_fm.regs().set_data_bus(data);
 
 	// write to FM
 	m_fm.write(m_address, data);

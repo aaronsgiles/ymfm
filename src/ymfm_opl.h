@@ -361,6 +361,10 @@ public:
 	// OPLL-specific constants
 	static constexpr uint32_t INSTDATA_SIZE = 0x90;
 
+	// the chip has no register 3F of its own (it is another address of 36), so
+	// that entry remembers the last byte seen on the data bus
+	static constexpr uint32_t DATA_BUS = 0x3f;
+
 	// constructor
 	opll_registers();
 
@@ -397,6 +401,9 @@ public:
 	// handle writes to the register array
 	bool write(uint16_t index, uint8_t data, uint32_t &chan, uint32_t &opmask);
 
+	// note a byte written to either port, for eg_timer_input()
+	void set_data_bus(uint8_t data) { m_regdata[DATA_BUS] = data; }
+
 	// clock the noise and LFO, if present, returning LFO PM value
 	int32_t clock_noise_and_lfo();
 
@@ -429,7 +436,12 @@ public:
 	uint32_t rhythm_enable() const                   { return byte(0x0e, 5, 1); }
 	uint32_t rhythm_keyon() const                    { return byte(0x0e, 4, 0); }
 	uint32_t test() const                            { return byte(0x0f, 0, 8); }
+	uint32_t eg_bypass() const                       { return bitfield(test(), 0); }
+	uint32_t lfo_noise_hold() const                  { return bitfield(test(), 1); }
 	uint32_t phase_reset() const                     { return bitfield(test(), 2); }
+	uint32_t lfo_fast() const                        { return bitfield(test(), 3); }
+	uint32_t eg_timer_hold() const                   { return bitfield(test(), 3); }
+	uint32_t eg_timer_input() const                  { return bitfield(m_regdata[DATA_BUS], 2); }
 	uint32_t waveform_enable() const                 { return 1; }
 	uint32_t timer_a_value() const                   { return 0; }
 	uint32_t timer_b_value() const                   { return 0; }

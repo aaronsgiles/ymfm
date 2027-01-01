@@ -781,6 +781,10 @@ void fm_operator<RegisterType>::clock_phase(int32_t lfo_raw_pm)
 template<class RegisterType>
 uint32_t fm_operator<RegisterType>::envelope_attenuation(uint32_t am_offset) const
 {
+	// a test bit replaces the sum of everything below with full volume
+	if (m_regs.eg_bypass())
+		return 0;
+
 	uint32_t result = m_env_attenuation >> m_cache.eg_shift;
 
 	// invert if necessary due to SSG-EG
@@ -1343,6 +1347,11 @@ uint32_t fm_engine_base<RegisterType>::clock(uint32_t chanmask)
 		m_env_counter += 4;
 	else if (bitfield(++m_env_counter, 0, 2) == RegisterType::EG_CLOCK_DIVIDER)
 		m_env_counter += 4 - RegisterType::EG_CLOCK_DIVIDER;
+
+	// a test bit clears the envelope timer, which advances every 4 samples; the
+	// count of those samples goes on
+	if (m_regs.eg_timer_hold())
+		m_env_counter &= 0x0f;
 
 	// clock the noise generator
 	int32_t lfo_raw_pm = m_regs.clock_noise_and_lfo();
