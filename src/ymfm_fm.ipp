@@ -696,7 +696,10 @@ void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
 	// is set to 0 (in which case we will skip right to sustain without doing any
 	// decay); as an example where this can be heard, check the cymbals sound
 	// in channel 0 of shinobi's test mode sound #5
-	if (m_env_state == EG_DECAY && m_env_attenuation >= m_cache.eg_sustain)
+	//
+	// the chips look for the sustain level itself, so an envelope that is already
+	// well past it, because the level was changed, keeps decaying
+	if (m_env_state == EG_DECAY && (m_env_attenuation & ~(RegisterType::EG_SUSTAIN_BAND - 1)) == m_cache.eg_sustain)
 		m_env_state = EG_SUSTAIN;
 
 	// fetch the appropriate 6-bit rate value from the cache

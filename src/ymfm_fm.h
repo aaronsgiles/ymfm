@@ -117,6 +117,7 @@ public:
 	//     bool EG_LOW_PRECISION: True if the envelope has 7 bits of 0.375dB and is cut off near 48dB (OPLL)
 	//      bool MODULATOR_DELAY: True if the modulator is delayed by 1 sample (OPL pre-OPL3)
 	//     uint32_t CYMBAL_PHASE: The phase of the top cymbal within each half of the waveform (OPL3+ differs)
+	//  uint32_t EG_SUSTAIN_BAND: The size of the band at the sustain level where a decay ends (OPL differs)
 	//  uint32_t MODE_WRITE_DELAY: Master clocks before a mode register write takes effect
 	//
 	static constexpr bool DYNAMIC_OPS = false;
@@ -126,6 +127,7 @@ public:
 	static constexpr bool EG_LOW_PRECISION = false;
 	static constexpr bool MODULATOR_DELAY = false;
 	static constexpr uint32_t CYMBAL_PHASE = 0x100;
+	static constexpr uint32_t EG_SUSTAIN_BAND = 16;
 	static constexpr uint32_t MODE_WRITE_DELAY = 0;
 
 	// system-wide register defaults

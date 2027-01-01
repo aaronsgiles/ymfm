@@ -130,6 +130,7 @@ public:
 	static constexpr uint32_t REG_MODE = 0x04;
 	static constexpr uint32_t DEFAULT_PRESCALE = IsOpl4Plus ? 19 : (IsOpl3Plus ? 8 : 4);
 	static constexpr uint32_t EG_CLOCK_DIVIDER = 1;
+	static constexpr uint32_t EG_SUSTAIN_BAND = 32;
 	static constexpr uint32_t CSM_TRIGGER_MASK = ALL_CHANNELS;
 	static constexpr bool DYNAMIC_OPS = IsOpl3Plus;
 	static constexpr bool MODULATOR_DELAY = !IsOpl3Plus;
