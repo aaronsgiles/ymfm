@@ -111,6 +111,7 @@ public:
 	//
 	// the following constants are uncommon:
 	//          bool DYNAMIC_OPS: True if ops/channel can be changed at runtime (OPL3+)
+	//  uint32_t EG_COUNTER_BITS: The size of the envelope counter; affects very slow rates (OPN)
 	//       bool EG_HAS_DEPRESS: True if the chip has a DP ("depress"?) envelope stage (OPLL)
 	//        bool EG_HAS_REVERB: True if the chip has a faux reverb envelope stage (OPQ/OPZ)
 	//           bool EG_HAS_SSG: True if the chip has SSG envelope support (OPN)
@@ -120,6 +121,7 @@ public:
 	//  uint32_t MODE_WRITE_DELAY: Master clocks before a mode register write takes effect
 	//
 	static constexpr bool DYNAMIC_OPS = false;
+	static constexpr uint32_t EG_COUNTER_BITS = 16;
 	static constexpr bool EG_HAS_DEPRESS = false;
 	static constexpr bool EG_HAS_REVERB = false;
 	static constexpr bool EG_HAS_SSG = false;

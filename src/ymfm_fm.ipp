@@ -146,8 +146,8 @@ inline uint32_t attenuation_increment(uint32_t rate, uint32_t index)
 {
 	static uint32_t const s_increment_table[64] =
 	{
-		0x00000000, 0x00000000, 0x10101010, 0x10101010,  // 0-3    (0x00-0x03)
-		0x10101010, 0x10101010, 0x11101110, 0x11101110,  // 4-7    (0x04-0x07)
+		0x00000000, 0x00000000, 0x11101110, 0x11111110,  // 0-3    (0x00-0x03)
+		0x10101010, 0x10111010, 0x11101110, 0x11111110,  // 4-7    (0x04-0x07)
 		0x10101010, 0x10111010, 0x11101110, 0x11111110,  // 8-11   (0x08-0x0B)
 		0x10101010, 0x10111010, 0x11101110, 0x11111110,  // 12-15  (0x0C-0x0F)
 		0x10101010, 0x10111010, 0x11101110, 0x11111110,  // 16-19  (0x10-0x13)
@@ -1347,10 +1347,14 @@ uint32_t fm_engine_base<RegisterType>::clock(uint32_t chanmask)
 	// clock the noise generator
 	int32_t lfo_raw_pm = m_regs.clock_noise_and_lfo();
 
+	// mask out upper bits of x.2 envelope counter; this is important as it affects slow
+	// rates on chips with 12-bit counters (OPN)
+	uint32_t env_counter = bitfield(m_env_counter, 0, RegisterType::EG_COUNTER_BITS + 2);
+
 	// now update the state of all the channels and operators
 	for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
 		if (bitfield(chanmask, chnum))
-			m_channel[chnum]->clock(m_env_counter, lfo_raw_pm);
+			m_channel[chnum]->clock(env_counter, lfo_raw_pm);
 
 	// return the envelope counter as it is used to clock ADPCM-A
 	return m_env_counter;
