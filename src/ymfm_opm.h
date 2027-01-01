@@ -159,6 +159,9 @@ public:
 	// clock the noise and LFO, if present, returning LFO PM value
 	int32_t clock_noise_and_lfo() { return clock_noise_and_lfo(lfo_reset()); }
 
+	// return the current LFO PM value
+	int32_t current_lfo_pm() const;
+
 	// return the AM offset from LFO for the given channel
 	uint32_t lfo_am_offset(uint32_t choffs) const;
 

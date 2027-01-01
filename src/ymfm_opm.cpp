@@ -55,7 +55,8 @@ opm_registers::opm_registers() :
 		m_waveform[0][index] = abs_sin_attenuation(index) | (bitfield(index, 9) << 15);
 
 	// create the LFO waveforms; AM in the low 8 bits, PM in the upper 8
-	// waveforms are adjusted to match the pictures in the application manual
+	// waveforms are adjusted to match the pictures in the application manual;
+	// see current_lfo_pm() for what a negative PM stands for
 	for (uint32_t index = 0; index < LFO_WAVEFORM_LENGTH; index++)
 	{
 		// waveform 0 is a sawtooth
@@ -69,7 +70,7 @@ opm_registers::opm_registers() :
 		m_lfo_waveform[1][index] = am | (pm << 8);
 
 		// waveform 2 is a triangle wave
-		am = bitfield(index, 7) ? (index << 1) : ((index ^ 0xff) << 1);
+		am = bitfield(index, 7) ? (index << 1) : (((index ^ 0xff) << 1) | 1);
 		pm = bitfield(index, 6) ? am : ~am;
 		m_lfo_waveform[2][index] = am | (pm << 8);
 
@@ -215,16 +216,34 @@ int32_t opm_registers::clock_noise_and_lfo(uint32_t hold_lfo)
 	uint32_t lfo_noise = bitfield(m_noise_lfsr, 17, 8);
 	m_lfo_waveform[3][(lfo + 1) & 0xff] = lfo_noise | (lfo_noise << 8);
 
-	// fetch the AM/PM values based on the waveform; AM is unsigned and
-	// encoded in the low 8 bits, while PM signed and encoded in the upper
-	// 8 bits
-	int32_t ampm = m_lfo_waveform[lfo_waveform()][lfo];
+	// fetch the AM value based on the waveform, which is unsigned and encoded
+	// in the low 8 bits; apply depth and store for later
+	m_lfo_am = ((m_lfo_waveform[lfo_waveform()][lfo] & 0xff) * lfo_am_depth()) >> 7;
 
-	// apply depth to the AM value and store for later
-	m_lfo_am = ((ampm & 0xff) * lfo_am_depth()) >> 7;
+	return current_lfo_pm();
+}
 
-	// apply depth to the PM value and return it
-	return ((ampm >> 8) * int32_t(lfo_pm_depth())) >> 7;
+
+//-------------------------------------------------
+//  current_lfo_pm - return the PM value, with
+//  the depth applied; the chip has a sign and a
+//  magnitude, and a magnitude of 0 can have
+//  either sign, so a negative value here is the
+//  one's complement of its magnitude
+//-------------------------------------------------
+
+int32_t opm_registers::current_lfo_pm() const
+{
+	uint32_t lfo = bitfield(m_lfo_counter, 22, 8);
+	int32_t depth = lfo_pm_depth();
+
+	// the square wave has a magnitude of 128, which gives all of the depth
+	if (lfo_waveform() == 1)
+		return bitfield(lfo, 7) ? ~depth : depth;
+
+	// PM is encoded in the upper 8 bits
+	int32_t pm = m_lfo_waveform[lfo_waveform()][lfo] >> 8;
+	return (pm < 0) ? ~((~pm * depth) >> 7) : ((pm * depth) >> 7);
 }
 
 
@@ -346,10 +365,12 @@ uint32_t opm_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, opd
 		//    0, +/-5, +/-10, +/-20, +/-50, +/-100, +/-400, +/-700
 		// this roughly corresponds to shifting the 200-cent value:
 		//    0  >> 5,  >> 4,  >> 3,  >> 2,  >> 1,   << 1,   << 2
+		int32_t pm = (lfo_raw_pm < 0) ? ~lfo_raw_pm : lfo_raw_pm;
 		if (pm_sensitivity < 6)
-			delta += lfo_raw_pm >> (6 - pm_sensitivity);
+			pm >>= 6 - pm_sensitivity;
 		else
-			delta += uint32_t(lfo_raw_pm) << (pm_sensitivity - 5);
+			pm <<= pm_sensitivity - 5;
+		delta += (lfo_raw_pm < 0) ? -pm : pm;
 	}
 
 	// apply delta and convert to a frequency number
