@@ -332,7 +332,7 @@ void opn_registers_base<IsOpnA>::cache_operator_data(uint32_t choffs, uint32_t o
 	// 4-bit sustain level, but 15 means 31 so effectively 5 bits
 	cache.eg_sustain = op_sustain_level(opoffs);
 	cache.eg_sustain |= (cache.eg_sustain + 1) & 0x10;
-	cache.eg_sustain <<= 5;
+	cache.eg_sustain <<= 1;
 
 	// determine KSR adjustment for enevlope rates
 	uint32_t ksrval = keycode >> (op_ksr(opoffs) ^ 3);

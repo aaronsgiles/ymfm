@@ -72,7 +72,7 @@ struct opdata_cache
 	uint32_t block_freq;              // raw block frequency value (used to compute phase_step)
 	int32_t detune;                   // detuning value (used to compute phase_step)
 	uint32_t multiple;                // multiple value (x.1, used to compute phase_step)
-	uint32_t eg_sustain;              // sustain level, shifted up to envelope values
+	uint32_t eg_sustain;              // sustain level, compared with the envelope >> EG_SUSTAIN_SHIFT
 	uint8_t eg_rate[EG_STATES];       // envelope rate, including KSR
 	uint8_t eg_shift = 0;             // envelope shift amount
 };
@@ -118,6 +118,7 @@ public:
 	//     bool EG_LOW_PRECISION: True if the envelope has 7 bits of 0.375dB and is cut off near 48dB (OPLL)
 	//      bool MODULATOR_DELAY: True if the modulator is delayed by 1 sample (OPL pre-OPL3)
 	//     uint32_t CYMBAL_PHASE: The phase of the top cymbal within each half of the waveform (OPL3+ differs)
+	// uint32_t EG_SUSTAIN_SHIFT: The low bits of the envelope to ignore in the check for the sustain level (OPL differs)
 	//  uint32_t MODE_WRITE_DELAY: Master clocks before a mode register write takes effect
 	//
 	static constexpr bool DYNAMIC_OPS = false;
@@ -128,6 +129,7 @@ public:
 	static constexpr bool EG_LOW_PRECISION = false;
 	static constexpr bool MODULATOR_DELAY = false;
 	static constexpr uint32_t CYMBAL_PHASE = 0x100;
+	static constexpr uint32_t EG_SUSTAIN_SHIFT = 4;
 	static constexpr uint32_t MODE_WRITE_DELAY = 0;
 
 	// system-wide register defaults

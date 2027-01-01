@@ -329,7 +329,6 @@ void opl_registers_base<Revision>::cache_operator_data(uint32_t choffs, uint32_t
 	// 4-bit sustain level, but 15 means 31 so effectively 5 bits
 	cache.eg_sustain = op_sustain_level(opoffs);
 	cache.eg_sustain |= (cache.eg_sustain + 1) & 0x10;
-	cache.eg_sustain <<= 5;
 
 	// determine KSR adjustment for enevlope rates
 	uint32_t ksrval = keycode >> (2 * (op_ksr(opoffs) ^ 1));
