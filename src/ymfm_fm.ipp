@@ -1347,8 +1347,8 @@ uint32_t fm_engine_base<RegisterType>::clock(uint32_t chanmask)
 	// clock the noise generator
 	int32_t lfo_raw_pm = m_regs.clock_noise_and_lfo();
 
-	// the slowest rates step through their patterns on the top bits of the
-	// envelope counter, so where it is short they only see the start of them
+	// mask out upper bits of x.2 envelope counter; this is important as it affects slow
+	// rates on chips with 12-bit counters (OPN)
 	uint32_t env_counter = bitfield(m_env_counter, 0, RegisterType::EG_COUNTER_BITS + 2);
 
 	// now update the state of all the channels and operators
