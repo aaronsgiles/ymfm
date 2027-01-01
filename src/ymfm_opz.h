@@ -76,7 +76,7 @@ namespace ymfm
 //              ------xx LFO waveform
 //
 //     Per-channel registers (channel in address bits 0-2)
-//        00-07 xxxxxxxx Channel volume
+//        00-07 xxxxxxxx Total level ramp speed
 //        20-27 x------- Pan right
 //              -x------ Key on (0)/off(1)
 //              --xxx--- Feedback level for operator 1 (0-7)
@@ -96,7 +96,8 @@ namespace ymfm
 //              0---xxxx Fix frequency (0-15)
 //              1xxx---- Oscillator waveform (0-7)
 //              1---xxxx Fine? (0-15)
-//        60-7F -xxxxxxx Total level (0-127)
+//        60-7F x------- Ramp to the new total level
+//              -xxxxxxx Total level (0-127)
 //        80-9F xx------ Key scale rate (0-3)
 //              --x----- Fix frequency mode
 //              ---xxxxx Attack rate (0-31)
@@ -141,6 +142,7 @@ public:
 	static constexpr uint32_t EG_CLOCK_DIVIDER = 3;
 	static constexpr bool EG_HAS_REVERB = true;
 	static constexpr uint32_t CSM_TRIGGER_MASK = ALL_CHANNELS;
+	static constexpr bool TOTAL_LEVEL_RAMP = true;
 	static constexpr uint32_t REG_MODE = 0x14;
 	static constexpr uint8_t STATUS_TIMERA = 0x01;
 	static constexpr uint8_t STATUS_TIMERB = 0x02;
@@ -223,7 +225,7 @@ public:
 	uint32_t lfo_waveform() const                    { return byte(0x1b, 0, 2); }
 
 	// per-channel registers
-	uint32_t ch_volume(uint32_t choffs) const        { return byte(0x00, 0, 8, choffs); }
+	uint32_t ch_ramp_speed(uint32_t choffs) const    { return byte(0x00, 0, 8, choffs); }
 	uint32_t ch_output_any(uint32_t choffs) const    { return byte(0x20, 7, 1, choffs) | byte(0x30, 0, 1, choffs); }
 	uint32_t ch_output_0(uint32_t choffs) const      { return byte(0x30, 0, 1, choffs); }
 	uint32_t ch_output_1(uint32_t choffs) const      { return byte(0x20, 7, 1, choffs) | byte(0x30, 0, 1, choffs); }
@@ -245,6 +247,9 @@ public:
 	uint32_t op_fix_frequency(uint32_t opoffs) const { return byte(0x40, 0, 4, opoffs); }
 	uint32_t op_waveform(uint32_t opoffs) const      { return byte(0x100, 4, 3, opoffs); } // fake
 	uint32_t op_fine(uint32_t opoffs) const          { return byte(0x100, 0, 4, opoffs); } // fake
+	uint32_t op_ramp_enable(uint32_t opoffs) const   { return byte(0x60, 7, 1, opoffs); }
+	uint32_t op_ramp_level(uint32_t opoffs) const    { return m_total_level[opoffs]; }
+	void set_op_ramp_level(uint32_t opoffs, uint32_t level) { m_total_level[opoffs] = uint16_t(level); }
 	uint32_t op_total_level(uint32_t opoffs) const   { return byte(0x60, 0, 7, opoffs); }
 	uint32_t op_ksr(uint32_t opoffs) const           { return byte(0x80, 6, 2, opoffs); }
 	uint32_t op_fix_mode(uint32_t opoffs) const      { return byte(0x80, 5, 1, opoffs); }
@@ -282,6 +287,7 @@ protected:
 	uint16_t m_phase_substep[OPERATORS];  // phase substep for fixed frequency
 	int16_t m_lfo_waveform[4][LFO_WAVEFORM_LENGTH]; // LFO waveforms; AM in low 8, PM in upper 8
 	uint16_t m_waveform[WAVEFORMS][WAVEFORM_LENGTH]; // waveforms
+	uint16_t m_total_level[OPERATORS];    // where the ramps of the total levels have got to (7.3 format)
 };
 
 

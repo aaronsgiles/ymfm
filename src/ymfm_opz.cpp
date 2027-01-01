@@ -52,9 +52,10 @@
 // the OPZ have an extra "sync" option which apparently causes the LFO to
 // reset whenever a key on is received.
 //
-// At the channel level, there is an additional 8-bit volume control. This
-// might work as an addition to total level, or some other way. Completely
-// unknown, and unimplemented.
+// At the channel level, there is an additional 8-bit control for how fast the
+// total levels move. A total level written with bit 7 clear applies at once;
+// one written with bit 7 set is approached by 1/8 of a step every (control + 1)
+// samples, as on the YM2164.
 //
 // At the operator level, there are a number of extra features. First, there
 // are 8 different waveforms to choose from. These are different than the
@@ -154,6 +155,7 @@ opz_registers::opz_registers() :
 
 void opz_registers::reset()
 {
+	std::fill_n(&m_total_level[0], OPERATORS, 0);
 	std::fill_n(&m_regdata[0], REGISTERS, 0);
 	std::fill_n(&m_phase_substep[0], OPERATORS, 0);
 
@@ -175,6 +177,7 @@ void opz_registers::save_restore(ymfm_saved_state &state)
 	state.save_restore(m_noise_counter);
 	state.save_restore(m_noise_state);
 	state.save_restore(m_noise_lfo);
+	state.save_restore(m_total_level);
 	state.save_restore(m_regdata);
 	state.save_restore(m_phase_substep);
 
@@ -219,6 +222,10 @@ void opz_registers::operator_map(operator_mapping &dest) const
 bool opz_registers::write(uint16_t index, uint8_t data, uint32_t &channel, uint32_t &opmask)
 {
 	assert(index < REGISTERS);
+
+	// without the ramp, a new total level applies at once
+	if ((index & 0xe0) == 0x60 && bitfield(data, 7) == 0)
+		m_total_level[index & 0x1f] = uint16_t(data << 3);
 
 	// special mappings:
 	//   0x16 -> 0x188 if bit 7 is set
@@ -443,9 +450,8 @@ void opz_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 	else
 		cache.phase_step = opdata_cache::PHASE_STEP_DYNAMIC;
 
-	// total level, scaled by 8
-	// TODO: how does ch_volume() fit into this?
-	cache.total_level = op_total_level(opoffs) << 3;
+	// total level, scaled by 8; this is where its ramp has got to
+	cache.total_level = m_total_level[opoffs];
 
 	// 4-bit sustain level, but 15 means 31 so effectively 5 bits
 	cache.eg_sustain = op_sustain_level(opoffs);

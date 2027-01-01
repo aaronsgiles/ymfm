@@ -274,6 +274,11 @@ protected:
 class opp_registers : public opm_registers
 {
 public:
+	// constants; the chip only compares the integer parts of the total levels,
+	// so a level coming down stops 7/8 above its target
+	static constexpr bool TOTAL_LEVEL_RAMP = true;
+	static constexpr uint32_t TOTAL_LEVEL_RAMP_STOP = 7;
+
 	// reset to initial state
 	void reset();
 
@@ -285,9 +290,6 @@ public:
 
 	// clock the noise and LFO, returning LFO PM value
 	int32_t clock_noise_and_lfo() { return opm_registers::clock_noise_and_lfo(lfo_reset()); }
-
-	// clock the total level ramps, returning true if any level changed
-	bool clock_total_level();
 
 	// caching helpers
 	void cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata_cache &cache);
@@ -304,11 +306,12 @@ public:
 
 	// per-operator registers
 	uint32_t op_ramp_enable(uint32_t opoffs) const   { return byte(0x60, 7, 1, opoffs); }
+	uint32_t op_ramp_level(uint32_t opoffs) const    { return m_total_level[opoffs]; }
+	void set_op_ramp_level(uint32_t opoffs, uint32_t level) { m_total_level[opoffs] = uint16_t(level); }
 
 private:
 	// internal state
-	uint8_t m_ramp_counter[CHANNELS];     // total level ramp counters
-	uint32_t m_total_level[OPERATORS];    // current total levels * 8
+	uint16_t m_total_level[OPERATORS];    // where the ramps of the total levels have got to (7.3 format)
 };
 
 

@@ -474,6 +474,25 @@ void fm_operator<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
 
 
 //-------------------------------------------------
+//  clock_total_level - step the total level's
+//  ramp by 1/8 of a total level
+//-------------------------------------------------
+
+template<class RegisterType>
+void fm_operator<RegisterType>::clock_total_level()
+{
+	uint32_t level = m_regs.op_ramp_level(m_opoffs);
+	uint32_t target = m_regs.op_total_level(m_opoffs) << 3;
+	if (level < target)
+		level++;
+	else if (level > target + RegisterType::TOTAL_LEVEL_RAMP_STOP)
+		level--;
+	m_regs.set_op_ramp_level(m_opoffs, level);
+	m_cache.total_level = level;
+}
+
+
+//-------------------------------------------------
 //  compute_volume - compute the 14-bit signed
 //  volume of this operator, given a phase
 //  modulation and an AM LFO offset
@@ -821,6 +840,7 @@ uint32_t fm_operator<RegisterType>::envelope_attenuation(uint32_t am_offset) con
 template<class RegisterType>
 fm_channel<RegisterType>::fm_channel(fm_engine_base<RegisterType> &owner, uint32_t choffs) :
 	m_choffs(choffs),
+	m_ramp_counter(0),
 	m_feedback{ 0, 0 },
 	m_feedback_in(0),
 	m_op{ nullptr, nullptr, nullptr, nullptr },
@@ -838,6 +858,7 @@ template<class RegisterType>
 void fm_channel<RegisterType>::reset()
 {
 	// reset our data
+	m_ramp_counter = 0;
 	m_feedback[0] = m_feedback[1] = 0;
 	m_feedback_in = 0;
 }
@@ -850,6 +871,8 @@ void fm_channel<RegisterType>::reset()
 template<class RegisterType>
 void fm_channel<RegisterType>::save_restore(ymfm_saved_state &state)
 {
+	if (RegisterType::TOTAL_LEVEL_RAMP)
+		state.save_restore(m_ramp_counter);
 	state.save_restore(m_feedback[0]);
 	state.save_restore(m_feedback[1]);
 	state.save_restore(m_feedback_in);
@@ -900,6 +923,9 @@ bool fm_channel<RegisterType>::prepare()
 template<class RegisterType>
 void fm_channel<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
 {
+	if (RegisterType::TOTAL_LEVEL_RAMP)
+		clock_total_level();
+
 	// clock the feedback through
 	m_feedback[0] = m_feedback[1];
 	m_feedback[1] = m_feedback_in;
@@ -937,6 +963,26 @@ if (m_choffs == 0x101)
 printf(" -- ");
 }
 */
+}
+
+
+//-------------------------------------------------
+//  clock_total_level - clock the total level
+//  ramps of all operators
+//-------------------------------------------------
+
+template<class RegisterType>
+void fm_channel<RegisterType>::clock_total_level()
+{
+	// the ramps take a step every (speed + 1) samples; the counter is compared
+	// for equality, so it goes all the way around if the speed is set below it
+	if (m_ramp_counter++ != m_regs.ch_ramp_speed(m_choffs))
+		return;
+	m_ramp_counter = 0;
+
+	for (uint32_t opnum = 0; opnum < m_op.size(); opnum++)
+		if (m_op[opnum] != nullptr)
+			m_op[opnum]->clock_total_level();
 }
 
 
