@@ -112,6 +112,7 @@ public:
 	static constexpr uint32_t REG_MODE = 0x03;
 	static constexpr uint32_t DEFAULT_PRESCALE = 2;
 	static constexpr uint32_t EG_CLOCK_DIVIDER = 3;
+	static constexpr uint32_t EG_COUNTER_BITS = 12; // assumed to be as on the OPN
 	static constexpr bool EG_HAS_REVERB = true;
 	static constexpr bool MODULATOR_DELAY = false;
 	static constexpr uint32_t CSM_TRIGGER_MASK = ALL_CHANNELS;

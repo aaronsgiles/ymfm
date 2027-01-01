@@ -122,6 +122,7 @@ public:
 	static constexpr uint32_t REG_MODE = 0x27;
 	static constexpr uint32_t DEFAULT_PRESCALE = 6;
 	static constexpr uint32_t EG_CLOCK_DIVIDER = 3;
+	static constexpr uint32_t EG_COUNTER_BITS = 12;
 	static constexpr bool EG_HAS_SSG = true;
 	static constexpr bool MODULATOR_DELAY = false;
 	static constexpr uint32_t CSM_TRIGGER_MASK = 1 << 2;
