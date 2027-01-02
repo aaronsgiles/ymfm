@@ -195,6 +195,51 @@ inline int32_t detune_adjustment(uint32_t detune, uint32_t keycode)
 
 
 //-------------------------------------------------
+//  opm_key_code_add - add a delta, in 1/64ths of
+//  a semitone, to an OPM concatenated block (3
+//  bits), keycode (4 bits) and key fraction (6
+//  bits); the sum is in the same format, and
+//  stops at the lowest and at the highest note
+//-------------------------------------------------
+
+inline uint32_t opm_key_code_add(uint32_t block_freq, int32_t delta)
+{
+	// every third note is followed by a gap in the keycode; remove the gaps,
+	// which leaves 32 groups of 3 semitones (192 counts), and put them back
+	// after the addition
+	int32_t sum = int32_t(block_freq - (bitfield(block_freq, 8, 5) << 6)) + delta;
+	sum = clamp(sum, 0, 32 * 192 - 1);
+	return sum + ((sum / 192) << 6);
+}
+
+
+//-------------------------------------------------
+//  opm_effective_key_code - apply PM and then the
+//  coarse detune (DT2) to an OPM concatenated
+//  block, keycode and key fraction; the top 5
+//  bits of the result select the fine detune and
+//  the key scaling; a raw PM below 0 is the one's
+//  complement of its magnitude
+//-------------------------------------------------
+
+inline uint32_t opm_effective_key_code(uint32_t block_freq, uint32_t pm_sensitivity, int32_t lfo_raw_pm, int32_t detune2_delta)
+{
+	if (pm_sensitivity != 0)
+	{
+		// raw PM value is -127..128 which is +/- 200 cents
+		// manual gives these magnitudes in cents:
+		//    0, +/-5, +/-10, +/-20, +/-50, +/-100, +/-400, +/-700
+		// this roughly corresponds to shifting the 200-cent value:
+		//    0  >> 5,  >> 4,  >> 3,  >> 2,  >> 1,   << 1,   << 2
+		int32_t pm = (lfo_raw_pm < 0) ? ~lfo_raw_pm : lfo_raw_pm;
+		pm = (pm_sensitivity < 6) ? (pm >> (6 - pm_sensitivity)) : (pm << (pm_sensitivity - 5));
+		block_freq = opm_key_code_add(block_freq, (lfo_raw_pm < 0) ? -pm : pm);
+	}
+	return opm_key_code_add(block_freq, detune2_delta);
+}
+
+
+//-------------------------------------------------
 //  opm_key_code_to_phase_step - converts an
 //  OPM concatenated block (3 bits), keycode
 //  (4 bits) and key fraction (6 bits) to a 0.10

@@ -159,6 +159,9 @@ public:
 	// clock the noise and LFO, if present, returning LFO PM value
 	int32_t clock_noise_and_lfo() { return clock_noise_and_lfo(lfo_reset()); }
 
+	// return the current LFO PM value
+	int32_t current_lfo_pm() const;
+
 	// return the AM offset from LFO for the given channel
 	uint32_t lfo_am_offset(uint32_t choffs) const;
 
@@ -168,8 +171,9 @@ public:
 	// caching helpers
 	void cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata_cache &cache);
 
-	// compute the phase step, given a PM value
-	uint32_t compute_phase_step(uint32_t choffs, uint32_t opoffs, opdata_cache const &cache, int32_t lfo_raw_pm);
+	// compute the phase step, given a PM value; this also fills in the parts of
+	// the cache that depend on the keycode, which PM can move
+	uint32_t compute_phase_step(uint32_t choffs, uint32_t opoffs, opdata_cache &cache, int32_t lfo_raw_pm);
 
 	// log a key-on event
 	std::string log_keyon(uint32_t choffs, uint32_t opoffs);
@@ -223,6 +227,9 @@ public:
 protected:
 	// clock the noise and LFO, holding the LFO in reset if hold_lfo is non-zero
 	int32_t clock_noise_and_lfo(uint32_t hold_lfo);
+
+	// fill the parts of the operator cache that depend on the keycode
+	void cache_keycode(uint32_t opoffs, opdata_cache &cache, uint32_t keycode);
 
 	// return a bitfield extracted from a byte
 	uint32_t byte(uint32_t offset, uint32_t start, uint32_t count, uint32_t extra_offset = 0) const
