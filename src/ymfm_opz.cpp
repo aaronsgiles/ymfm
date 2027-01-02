@@ -60,9 +60,11 @@
 // are 8 different waveforms to choose from. These are different than the
 // waveforms introduced in the OPL2 and later chips.
 //
-// Second, there is an additional "reverb" stage added to the envelope
-// generator, which kicks in when the envelope reaches -18dB. It specifies
-// a slower decay rate to produce a sort of faux reverb effect.
+// Second, each operator has a "reverb" rate, which replaces its decay,
+// sustain and release rates once the envelope of operator 4 has gone down
+// to -12dB or -18dB (selectable). It stays in use until a key on of operator
+// 1 or 2 (for these two), or of operator 3 or 4 (for the others). A slow rate
+// produces a sort of faux reverb effect.
 //
 // The envelope generator also supports a 2-bit shift value, which can be
 // used to reduce the effect of the envelope attenuation.
@@ -72,9 +74,8 @@
 // works at all, so it's not implemented.
 //
 // There are also several mystery fields in the operators which I have no
-// clue about: "fine" (4 bits), "eg_shift" (2 bits), and "rev" (3 bits).
-// eg_shift is some kind of envelope generator effect, but how it works is
-// unknown.
+// clue about: "fine" (4 bits) and "eg_shift" (2 bits). eg_shift is some
+// kind of envelope generator effect, but how it works is unknown.
 //
 // Also, according to the site above, the panning controls are changed from
 // OPM, with a "mono" bit and only one control bit for the right channel.
@@ -408,8 +409,6 @@ void opz_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 	// TODO: how does fixed frequency mode work? appears to be enabled by
 	// op_fix_mode(), and controlled by op_fix_range(), op_fix_frequency()
 
-	// TODO: what is op_rev()?
-
 	// set up the easy stuff
 	cache.waveform = &m_waveform[op_waveform(opoffs)][0];
 
@@ -457,11 +456,20 @@ void opz_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 	cache.eg_rate[EG_ATTACK] = effective_rate(op_attack_rate(opoffs) * 2, ksrval);
 	cache.eg_rate[EG_DECAY] = effective_rate(op_decay_rate(opoffs) * 2, ksrval);
 	cache.eg_rate[EG_SUSTAIN] = effective_rate(op_sustain_rate(opoffs) * 2, ksrval);
-	cache.eg_rate[EG_RELEASE] = effective_rate(op_release_rate(opoffs) * 4 + 2, ksrval);
-	cache.eg_rate[EG_REVERB] = cache.eg_rate[EG_RELEASE];
+
+	// a release rate of 0 is played as 11 while bit 0 of $15 is set (YM2414-LLE,
+	// and a real YM2414)
+	uint32_t release = op_release_rate(opoffs);
+	if (release == 0 && extended_release() != 0)
+		release = 11;
+	cache.eg_rate[EG_RELEASE] = effective_rate(release * 4 + 2, ksrval);
+
+	// the reverb rate is off while bit 0 of $15 is clear, and for a release rate
+	// of 0 (YM2414-LLE, and a real YM2414); when it is off, keep the release rate
+	// for saved states with operators in the EG_REVERB state
 	uint32_t reverb = op_reverb_rate(opoffs);
-	if (reverb != 0)
-		cache.eg_rate[EG_REVERB] = std::min<uint32_t>(effective_rate(reverb * 4 + 2, ksrval), cache.eg_rate[EG_REVERB]);
+	cache.eg_reverb = (reverb != 0 && extended_release() != 0 && op_release_rate(opoffs) != 0);
+	cache.eg_rate[EG_REVERB] = cache.eg_reverb ? effective_rate(reverb * 4 + 2, ksrval) : cache.eg_rate[EG_RELEASE];
 
 	// set the envelope shift; TX81Z manual says operator 1 shift is fixed at "off"
 	cache.eg_shift = ((opoffs & 0x18) == 0) ? 0 : op_eg_shift(opoffs);

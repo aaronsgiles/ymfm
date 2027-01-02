@@ -452,7 +452,7 @@ bool fm_operator<RegisterType>::prepare()
 //-------------------------------------------------
 
 template<class RegisterType>
-void fm_operator<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
+void fm_operator<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm, bool reverb)
 {
 	// clock the SSG-EG state (OPN/OPNA)
 	if (m_regs.op_ssg_eg_enable(m_opoffs))
@@ -462,7 +462,7 @@ void fm_operator<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
 
 	// clock the envelope if on an envelope cycle; env_counter is a x.2 value
 	if (bitfield(env_counter, 0, 2) == 0 && !m_env_hold)
-		clock_envelope(env_counter >> 2);
+		clock_envelope(env_counter >> 2, reverb);
 
 	// transition from depress to attack after the envelope is updated
 	if (RegisterType::EG_HAS_DEPRESS && m_env_state == EG_DEPRESS && m_env_attenuation >= 0x1f0)
@@ -692,7 +692,7 @@ void fm_operator<RegisterType>::clock_ssg_eg_state()
 //-------------------------------------------------
 
 template<class RegisterType>
-void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
+void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter, bool reverb)
 {
 	// handle attack->decay transitions
 	if (m_env_state == EG_ATTACK && m_env_attenuation == 0)
@@ -711,6 +711,10 @@ void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
 
 	// fetch the appropriate 6-bit rate value from the cache
 	uint32_t rate = m_cache.eg_rate[m_env_state];
+
+	// the reverb rate of the OPZ replaces the decay and sustain rates as well
+	if (RegisterType::EG_HAS_CHANNEL_REVERB && reverb && m_cache.eg_reverb && m_env_state != EG_ATTACK)
+		rate = m_cache.eg_rate[EG_REVERB];
 
 	// compute the rate shift value; this is the shift needed to
 	// apply to the env_counter such that it becomes a 5.11 fixed
@@ -823,6 +827,7 @@ fm_channel<RegisterType>::fm_channel(fm_engine_base<RegisterType> &owner, uint32
 	m_choffs(choffs),
 	m_feedback{ 0, 0 },
 	m_feedback_in(0),
+	m_reverb(0),
 	m_op{ nullptr, nullptr, nullptr, nullptr },
 	m_regs(owner.regs()),
 	m_owner(owner)
@@ -840,6 +845,7 @@ void fm_channel<RegisterType>::reset()
 	// reset our data
 	m_feedback[0] = m_feedback[1] = 0;
 	m_feedback_in = 0;
+	m_reverb = 0;
 }
 
 
@@ -853,6 +859,8 @@ void fm_channel<RegisterType>::save_restore(ymfm_saved_state &state)
 	state.save_restore(m_feedback[0]);
 	state.save_restore(m_feedback[1]);
 	state.save_restore(m_feedback_in);
+	if (RegisterType::EG_HAS_CHANNEL_REVERB)
+		state.save_restore(m_reverb);
 }
 
 
@@ -886,8 +894,13 @@ bool fm_channel<RegisterType>::prepare()
 	// prepare all operators and determine if they are active
 	for (uint32_t opnum = 0; opnum < m_op.size(); opnum++)
 		if (m_op[opnum] != nullptr)
+		{
+			// a key on ends the reverb for its half of the channel
+			if (RegisterType::EG_HAS_CHANNEL_REVERB && m_op[opnum]->keyon_pending())
+				m_reverb &= ~(1 << (opnum >> 1));
 			if (m_op[opnum]->prepare())
 				active_mask |= 1 << opnum;
+		}
 
 	return (active_mask != 0);
 }
@@ -904,21 +917,26 @@ void fm_channel<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
 	m_feedback[0] = m_feedback[1];
 	m_feedback[1] = m_feedback_in;
 
+	// on the OPZ, all operators switch to their reverb rates once operator 4 is
+	// far enough down, and stay there until a key on, even if its level rises
+	if (RegisterType::EG_HAS_CHANNEL_REVERB && m_op[3]->reverb_reached())
+		m_reverb = 3;
+
 	// on the OPLL, the two operators leave DP and start their attacks at
 	// different times, but the start of the carrier's attack resets the phase
 	// of both; the carrier is clocked first so that they reset together
 	if (RegisterType::EG_HAS_DEPRESS)
 	{
-		m_op[1]->clock(env_counter, lfo_raw_pm);
+		m_op[1]->clock(env_counter, lfo_raw_pm, false);
 		if (m_op[1]->take_attack_started() && m_regs.op_phase_sync(m_op[0]->opoffs()))
 			m_op[0]->reset_phase();
-		m_op[0]->clock(env_counter, lfo_raw_pm);
+		m_op[0]->clock(env_counter, lfo_raw_pm, false);
 	}
 	else
 	{
 		for (uint32_t opnum = 0; opnum < m_op.size(); opnum++)
 			if (m_op[opnum] != nullptr)
-				m_op[opnum]->clock(env_counter, lfo_raw_pm);
+				m_op[opnum]->clock(env_counter, lfo_raw_pm, bitfield(m_reverb, opnum >> 1) != 0);
 	}
 
 /*

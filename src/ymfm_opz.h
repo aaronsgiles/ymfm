@@ -63,6 +63,7 @@ namespace ymfm
 //              -----x-- Enable timer A
 //              ------x- Load timer B
 //              -------x Load timer A
+//           15 -------x Enable the reverb rates, and play release rate 0 as 11
 //           16 xxxxxxxx LFO #2 frequency
 //           17 0xxxxxxx AM LFO #2 depth
 //              1xxxxxxx PM LFO #2 depth
@@ -105,7 +106,8 @@ namespace ymfm
 //        C0-DF xx0----- Detune 2 value (0-3)
 //              --0xxxxx Sustain rate (0-31)
 //              xx1----- Envelope generator shift? (0-3)
-//              --1--xxx Rev? (0-7)
+//              --1-x--- Reverb starts at -12dB (0) or -18dB (1); operator 4 decides
+//              --1--xxx Reverb rate (0-7, 0 = off)
 //        E0-FF xxxx---- Sustain level (0-15)
 //              ----xxxx Release rate (0-15)
 //
@@ -113,10 +115,12 @@ namespace ymfm
 //      100-11F -xxx---- Oscillator waveform (0-7)
 //              ----xxxx Fine? (0-15)
 //      120-13F xx------ Envelope generator shift (0-3)
+//              ----x--- Reverb start
 //              -----xxx Reverb rate (0-7)
 //      140-15F xxxx---- Preset sustain level (0-15)
 //              ----xxxx Preset release rate (0-15)
 //      160-17F xx------ Envelope generator shift (0-3)
+//              ----x--- Reverb start
 //              -----xxx Reverb rate (0-7)
 //      180-187 -xxx---- LFO #2 PM sensitivity
 //              ---- xxx LFO #2 AM shift
@@ -139,7 +143,7 @@ public:
 	static constexpr uint32_t REGISTERS = 0x190;
 	static constexpr uint32_t DEFAULT_PRESCALE = 2;
 	static constexpr uint32_t EG_CLOCK_DIVIDER = 3;
-	static constexpr bool EG_HAS_REVERB = true;
+	static constexpr bool EG_HAS_CHANNEL_REVERB = true;
 	static constexpr uint32_t CSM_TRIGGER_MASK = ALL_CHANNELS;
 	static constexpr uint32_t REG_MODE = 0x14;
 	static constexpr uint8_t STATUS_TIMERA = 0x01;
@@ -210,6 +214,7 @@ public:
 	uint32_t enable_timer_a() const                  { return byte(0x14, 2, 1); }
 	uint32_t load_timer_b() const                    { return byte(0x14, 1, 1); }
 	uint32_t load_timer_a() const                    { return byte(0x14, 0, 1); }
+	uint32_t extended_release() const                { return byte(0x15, 0, 1); }
 	uint32_t lfo2_pm_depth() const                   { return byte(0x188, 0, 7); } // fake
 	uint32_t lfo2_rate() const                       { return byte(0x16, 0, 8); }
 	uint32_t lfo2_am_depth() const                   { return byte(0x17, 0, 7); }
@@ -254,6 +259,7 @@ public:
 	uint32_t op_detune2(uint32_t opoffs) const       { return byte(0xc0, 6, 2, opoffs); }
 	uint32_t op_sustain_rate(uint32_t opoffs) const  { return byte(0xc0, 0, 5, opoffs); }
 	uint32_t op_eg_shift(uint32_t opoffs) const      { return byte(0x120, 6, 2, opoffs); } // fake
+	uint32_t op_reverb_level(uint32_t opoffs) const  { return byte(0x120, 3, 1, opoffs) ? 0xc0 : 0x80; } // fake
 	uint32_t op_reverb_rate(uint32_t opoffs) const   { return byte(0x120, 0, 3, opoffs); } // fake
 	uint32_t op_sustain_level(uint32_t opoffs) const { return byte(0xe0, 4, 4, opoffs); }
 	uint32_t op_release_rate(uint32_t opoffs) const  { return byte(0xe0, 0, 4, opoffs); }

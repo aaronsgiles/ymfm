@@ -755,7 +755,7 @@ std::string opll_registers::log_keyon(uint32_t choffs, uint32_t opoffs)
 //-------------------------------------------------
 
 template<>
-void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter)
+void fm_operator<opll_registers>::clock_envelope(uint32_t env_counter, bool)
 {
 	// (OPLL-specific) a falling envelope that has reached the cutoff level
 	// (0x7c, 46.5dB) drops to the maximum (silence) on the next clock
