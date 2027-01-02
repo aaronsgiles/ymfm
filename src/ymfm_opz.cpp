@@ -405,9 +405,6 @@ uint32_t opz_registers::lfo_am_offset(uint32_t choffs) const
 
 void opz_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata_cache &cache)
 {
-	// TODO: how does fixed frequency mode work? appears to be enabled by
-	// op_fix_mode(), and controlled by op_fix_range(), op_fix_frequency()
-
 	// TODO: what is op_rev()?
 
 	// set up the easy stuff
@@ -427,13 +424,6 @@ void opz_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 
 	// detune adjustment
 	cache.detune = detune_adjustment(op_detune(opoffs), keycode);
-
-	// multiple value, as an x.4 value (0 means 0.5)
-	// the "fine" control provides the fractional bits
-	cache.multiple = op_multiple(opoffs) << 4;
-	if (cache.multiple == 0)
-		cache.multiple = 0x08;
-	cache.multiple |= op_fine(opoffs);
 
 	// phase step, or PHASE_STEP_DYNAMIC if PM is active; this depends on
 	// block_freq, detune, and multiple, so compute it after we've done those;
@@ -480,26 +470,15 @@ uint32_t opz_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, opd
 	uint32_t phase_step;
 	if (op_fix_mode(opoffs))
 	{
-		// the baseline frequency in hz comes from the fix frequency and fine
-		// registers, which can specify values 8-255Hz in 1Hz increments; that
-		// value is then shifted up by the 3-bit range
-		uint32_t freq = op_fix_frequency(opoffs) << 4;
-		if (freq == 0)
-			freq = 8;
-		freq |= op_fine(opoffs);
-		freq <<= op_fix_range(opoffs);
-
-		// there is not enough resolution in the plain phase step to track the
-		// full range of frequencies, so we keep a per-operator sub step with an
-		// additional 12 bits of resolution; this calculation gives us, for
-		// example, a frequency of 8.0009Hz when 8Hz is requested
-		uint32_t substep = m_phase_substep[opoffs];
-		substep += 75 * freq;
-		phase_step = substep >> 12;
-		m_phase_substep[opoffs] = substep & 0xfff;
-
-		// detune/multiple occupy the same space as fix_range/fix_frequency so
-		// don't apply them in addition
+		// the base increment is (1200 << range) >> 2, about 16Hz << range at
+		// 3.58MHz; the fix frequency multiplies it (0 means 0.5) and fine adds
+		// fine/16 of it, each term truncated, as in the phase generator of
+		// nukeykt's YM2414-LLE; detune/multiple occupy the same space as
+		// fix_range/fix_frequency, so they do not apply in this mode
+		uint32_t base = (1200 << op_fix_range(opoffs)) >> 2;
+		uint32_t fix = op_fix_frequency(opoffs);
+		phase_step = (fix != 0) ? base * fix : base >> 1;
+		phase_step += (base * op_fine(opoffs)) >> 4;
 		return phase_step;
 	}
 	else
@@ -544,8 +523,15 @@ uint32_t opz_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, opd
 		// apply detune based on the keycode
 		phase_step += cache.detune;
 
-		// apply frequency multiplier (which is cached as an x.4 value)
-		return (phase_step * cache.multiple) >> 4;
+		// apply the multiple (0 means 0.5) and add fine/16 of the frequency;
+		// the two terms are truncated separately, as in nukeykt's YM2414-LLE,
+		// which differs from a single x.4 multiply by 1 for a multiple of 0;
+		// the chip keeps only 20 bits of fine * frequency before the shift, so
+		// at the top of the range a large fine wraps and plays low (measured
+		// on a real YM2414)
+		uint32_t multiple = op_multiple(opoffs);
+		uint32_t result = (multiple != 0) ? phase_step * multiple : phase_step >> 1;
+		return result + (((phase_step * op_fine(opoffs)) & 0xfffff) >> 4);
 	}
 }
 
