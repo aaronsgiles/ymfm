@@ -130,6 +130,7 @@ public:
 	static constexpr uint32_t REG_MODE = 0x04;
 	static constexpr uint32_t DEFAULT_PRESCALE = IsOpl4Plus ? 19 : (IsOpl3Plus ? 8 : 4);
 	static constexpr uint32_t EG_CLOCK_DIVIDER = 1;
+	static constexpr uint32_t EG_SUSTAIN_SHIFT = 5;
 	static constexpr uint32_t CSM_TRIGGER_MASK = ALL_CHANNELS;
 	static constexpr bool DYNAMIC_OPS = IsOpl3Plus;
 	static constexpr bool MODULATOR_DELAY = !IsOpl3Plus;
@@ -329,6 +330,13 @@ using opl4_registers = opl_registers_base<4>;
 //        4E-5F xxxxxxxx Current instrument base address + operator slot (0/1)
 //        70-FF xxxxxxxx Data for instruments (1-16 plus 3 drums)
 //
+//     On the YM2420 (OPLL2):
+//        10-18 xxx----- Block (octave, 0-7)
+//              ---xxxxx F-number (high 5 bits)
+//        20-28 --x----- Sustain on
+//              ---x---- Key on
+//              ----xxxx F-number (low 4 bits)
+//
 
 class opll_registers : public fm_registers_base
 {
@@ -356,6 +364,9 @@ public:
 
 	// constructor
 	opll_registers();
+
+	// select between the YM2413 and the YM2420 register set
+	void set_opll2(bool opll2) { m_opll2 = opll2; }
 
 	// reset to initial state
 	void reset();
@@ -434,7 +445,7 @@ public:
 	uint32_t csm() const                             { return 0; }
 
 	// per-channel registers
-	uint32_t ch_block_freq(uint32_t choffs) const    { return word(0x20, 0, 4, 0x10, 0, 8, choffs); }
+	uint32_t ch_block_freq(uint32_t choffs) const    { return m_opll2 ? word(0x10, 0, 8, 0x20, 0, 4, choffs) : word(0x20, 0, 4, 0x10, 0, 8, choffs); }
 	uint32_t ch_sustain(uint32_t choffs) const       { return byte(0x20, 5, 1, choffs); }
 	uint32_t ch_total_level(uint32_t choffs) const   { return instchbyte(0x02, 0, 6, choffs); }
 	uint32_t ch_feedback(uint32_t choffs) const      { return instchbyte(0x03, 0, 3, choffs); }
@@ -488,6 +499,7 @@ private:
 	}
 
 	// internal state
+	bool m_opll2;                         // true for the YM2420 register set
 	uint16_t m_lfo_am_counter;            // LFO AM counter
 	uint16_t m_lfo_pm_counter;            // LFO PM counter
 	uint32_t m_noise_lfsr;                // noise LFSR state
@@ -887,6 +899,18 @@ public:
 private:
 	// internal state
 	static uint8_t const s_default_instruments[];
+};
+
+
+// ======================> ym2420
+
+// the only known difference between the YM2420 and the YM2413 is how the block
+// and the F-number are laid out in registers 10-18 and 20-28
+class ym2420 : public ym2413
+{
+public:
+	// constructor
+	ym2420(ymfm_interface &intf, uint8_t const *instrument_data = nullptr);
 };
 
 

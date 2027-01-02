@@ -332,7 +332,7 @@ void opn_registers_base<IsOpnA>::cache_operator_data(uint32_t choffs, uint32_t o
 	// 4-bit sustain level, but 15 means 31 so effectively 5 bits
 	cache.eg_sustain = op_sustain_level(opoffs);
 	cache.eg_sustain |= (cache.eg_sustain + 1) & 0x10;
-	cache.eg_sustain <<= 5;
+	cache.eg_sustain <<= 1;
 
 	// determine KSR adjustment for enevlope rates
 	uint32_t ksrval = keycode >> (op_ksr(opoffs) ^ 3);
@@ -1030,6 +1030,8 @@ void ym2608::save_restore(ymfm_saved_state &state)
 	m_ssg_resampler.save_restore(state);
 	m_adpcm_a.save_restore(state);
 	m_adpcm_b.save_restore(state);
+
+	update_prescale(m_fm.clock_prescale());
 }
 
 
@@ -1884,6 +1886,7 @@ void ym2610::save_restore(ymfm_saved_state &state)
 	state.save_restore(m_address);
 	state.save_restore(m_eos_status);
 	state.save_restore(m_flag_mask);
+	state.save_restore(m_last_fm.data);
 
 	m_fm.save_restore(state);
 	m_ssg.save_restore(state);

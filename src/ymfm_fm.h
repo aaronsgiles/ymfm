@@ -72,7 +72,7 @@ struct opdata_cache
 	uint32_t block_freq;              // raw block frequency value (used to compute phase_step)
 	int32_t detune;                   // detuning value (used to compute phase_step)
 	uint32_t multiple;                // multiple value (x.1, used to compute phase_step)
-	uint32_t eg_sustain;              // sustain level, shifted up to envelope values
+	uint32_t eg_sustain;              // sustain level, compared with the envelope >> EG_SUSTAIN_SHIFT
 	uint8_t eg_rate[EG_STATES];       // envelope rate, including KSR
 	uint8_t eg_shift = 0;             // envelope shift amount
 	bool eg_reverb = false;           // true to use the reverb rate once the channel switches to it
@@ -112,23 +112,29 @@ public:
 	//
 	// the following constants are uncommon:
 	//          bool DYNAMIC_OPS: True if ops/channel can be changed at runtime (OPL3+)
+	//  uint32_t EG_COUNTER_BITS: The size of the envelope counter; affects very slow rates (OPN)
 	//       bool EG_HAS_DEPRESS: True if the chip has a DP ("depress"?) envelope stage (OPLL)
 	//        bool EG_HAS_REVERB: True if the chip has a faux reverb envelope stage (OPQ)
 	// bool EG_HAS_CHANNEL_REVERB: True if one operator switches its channel to the reverb rates (OPZ)
 	//           bool EG_HAS_SSG: True if the chip has SSG envelope support (OPN)
+	//        bool EG_CSM_ATTACK: True if the envelope can attack on the sample of a CSM key on (OPM)
 	//     bool EG_LOW_PRECISION: True if the envelope has 7 bits of 0.375dB and is cut off near 48dB (OPLL)
 	//      bool MODULATOR_DELAY: True if the modulator is delayed by 1 sample (OPL pre-OPL3)
 	//     uint32_t CYMBAL_PHASE: The phase of the top cymbal within each half of the waveform (OPL3+ differs)
+	// uint32_t EG_SUSTAIN_SHIFT: The low bits of the envelope to ignore in the check for the sustain level (OPL differs)
 	//  uint32_t MODE_WRITE_DELAY: Master clocks before a mode register write takes effect
 	//
 	static constexpr bool DYNAMIC_OPS = false;
+	static constexpr uint32_t EG_COUNTER_BITS = 16;
 	static constexpr bool EG_HAS_DEPRESS = false;
 	static constexpr bool EG_HAS_REVERB = false;
 	static constexpr bool EG_HAS_CHANNEL_REVERB = false;
 	static constexpr bool EG_HAS_SSG = false;
+	static constexpr bool EG_CSM_ATTACK = false;
 	static constexpr bool EG_LOW_PRECISION = false;
 	static constexpr bool MODULATOR_DELAY = false;
 	static constexpr uint32_t CYMBAL_PHASE = 0x100;
+	static constexpr uint32_t EG_SUSTAIN_SHIFT = 4;
 	static constexpr uint32_t MODE_WRITE_DELAY = 0;
 
 	// system-wide register defaults
@@ -136,7 +142,7 @@ public:
 	uint32_t irq_reset() const                       { return 0; } // OPL only
 	uint32_t phase_reset() const                     { return 0; } // unknown on OPQ/OPX
 	uint32_t noise_enable() const                    { return 0; } // OPM only
-	uint32_t timer_b_prescale() const                { return 16; } // 32 on OPP
+	uint32_t timer_b_prescale() const                { return 16; } // 32 on OPP and OPZ
 	uint32_t rhythm_enable() const                   { return 0; } // OPL only
 
 	// per-operator register defaults
@@ -286,6 +292,7 @@ private:
 	uint8_t m_ssg_direction;               // SSG-EG direction, flipped by the alternating modes (bit 0)
 	uint8_t m_key_state;                   // current key state: on or off (bit 0)
 	uint8_t m_keyon_live;                  // live key on state (bit 0 = direct, bit 1 = rhythm, bit 2 = CSM)
+	bool m_env_hold;                       // don't clock the envelope on this sample (set by each prepare, not saved)
 	bool m_attack_started;                 // attack started by a key on (used within the sample, so not saved)
 	opdata_cache m_cache;                  // cached values for performance
 	RegisterType &m_regs;                  // direct reference to registers
@@ -501,6 +508,9 @@ protected:
 
 	// update the state of the given timer
 	void update_timer(uint32_t which, uint32_t enable, int32_t delta_clocks);
+
+	// key on the channels that CSM mode triggers
+	void csm_keyon();
 
 	// internal state
 	ymfm_interface &m_intf;          // reference to the system interface
