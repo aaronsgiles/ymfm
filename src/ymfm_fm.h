@@ -117,6 +117,7 @@ public:
 	//           bool EG_HAS_SSG: True if the chip has SSG envelope support (OPN)
 	//        bool EG_CSM_ATTACK: True if the envelope can attack on the sample of a CSM key on (OPM)
 	//     bool EG_LOW_PRECISION: True if the envelope has 7 bits of 0.375dB and is cut off near 48dB (OPLL)
+	//   bool EG_HAS_KEYON_RESET: True if a key on starts the attack from 0x280 unless the attack rate is 63 (OPZ)
 	//      bool MODULATOR_DELAY: True if the modulator is delayed by 1 sample (OPL pre-OPL3)
 	//     uint32_t CYMBAL_PHASE: The phase of the top cymbal within each half of the waveform (OPL3+ differs)
 	// uint32_t EG_SUSTAIN_SHIFT: The low bits of the envelope to ignore in the check for the sustain level (OPL differs)
@@ -129,6 +130,7 @@ public:
 	static constexpr bool EG_HAS_SSG = false;
 	static constexpr bool EG_CSM_ATTACK = false;
 	static constexpr bool EG_LOW_PRECISION = false;
+	static constexpr bool EG_HAS_KEYON_RESET = false;
 	static constexpr bool MODULATOR_DELAY = false;
 	static constexpr uint32_t CYMBAL_PHASE = 0x100;
 	static constexpr uint32_t EG_SUSTAIN_SHIFT = 4;
@@ -191,8 +193,9 @@ class fm_operator
 	// "quiet" value, used to optimize when we can skip doing work
 	static constexpr uint32_t EG_QUIET = RegisterType::EG_LOW_PRECISION ? EG_MAX - 1 : 0x380;
 
-	// attack rate at which attenuation immediately goes to 0
-	static constexpr uint32_t EG_ATTACK_FULL = RegisterType::EG_LOW_PRECISION ? 60 : 62;
+	// attack rate at which attenuation immediately goes to 0; on the OPZ only
+	// 63 does, as in nukeykt's YM2414-LLE
+	static constexpr uint32_t EG_ATTACK_FULL = RegisterType::EG_LOW_PRECISION ? 60 : (RegisterType::EG_HAS_KEYON_RESET ? 63 : 62);
 
 public:
 	// constructor
